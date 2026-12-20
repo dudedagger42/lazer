@@ -27,3 +27,7 @@ Run cargo fmt --check, cargo test --locked and cargo clippy --locked --all-targe
 Use independent implementations and publicly documented interfaces. Record references, model IDs, transport and physical test results for proposed hardware support. Keep proprietary code, graphics, firmware and private device identifiers out of contributions.
 
 Lazer is an independent project unaffiliated with Razer. All product names belong to their respective owners. MIT licensed.
+
+## Disk activity
+
+Lazer writes profile data only when you explicitly save a new or changed preset or confirm deletion of an existing one. Idle time, rescans, previews, and closing the app trigger no profile writes. Unsaved edits are discarded on exit. There is no periodic autosave or background logging.

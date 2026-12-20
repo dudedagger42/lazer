@@ -51,6 +51,9 @@ impl Profiles {
 
     pub fn save(&mut self, profile: Profile) -> Result<(), String> {
         validate_profile(&profile)?;
+        if self.items.contains(&profile) {
+            return Ok(());
+        }
         let mut updated = self.items.clone();
         if let Some(existing) = updated.iter_mut().find(|item| item.name == profile.name) {
             *existing = profile;
@@ -68,6 +71,9 @@ impl Profiles {
 
     pub fn delete(&mut self, name: &str) -> Result<(), String> {
         validate_name(name)?;
+        if !self.items.iter().any(|item| item.name == name) {
+            return Ok(());
+        }
         let updated: Vec<_> = self
             .items
             .iter()
@@ -101,6 +107,10 @@ impl Profiles {
         let parent = path
             .parent()
             .ok_or_else(|| "Invalid profile storage path".to_owned())?;
+        // Serialize in memory so JSON fragments do not become separate file writes.
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|error| format!("Could not serialize profiles: {error}"))?;
+        bytes.push(10);
         fs::create_dir_all(parent)
             .map_err(|error| format!("Could not create profile directory: {error}"))?;
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -111,10 +121,8 @@ impl Profiles {
             .open(&temp_path)
             .map_err(|error| format!("Could not create temporary profile file: {error}"))?;
         let result = (|mut file: File| {
-            serde_json::to_writer_pretty(&mut file, self)
-                .map_err(|error| format!("Could not serialize profiles: {error}"))?;
-            file.write_all(b"\n")
-                .map_err(|error| format!("Could not finish profile file: {error}"))?;
+            file.write_all(&bytes)
+                .map_err(|error| format!("Could not write profile file: {error}"))?;
             file.sync_all()
                 .map_err(|error| format!("Could not flush profile file: {error}"))?;
             drop(file);
@@ -214,6 +222,24 @@ mod tests {
         assert!(validate_profile(&invalid).is_err());
         invalid = profile(" ");
         assert!(validate_profile(&invalid).is_err());
+    }
+
+    #[test]
+    fn no_op_changes_never_touch_storage() {
+        let (mut profiles, path) = store();
+        profiles.delete("Missing").unwrap();
+        assert!(!path.exists());
+        profiles.save(profile("Desk")).unwrap();
+        // A hard link exposes even a byte-identical atomic replacement.
+        let original = path.with_extension("original");
+        fs::hard_link(&path, &original).unwrap();
+        profiles.save(profile("Desk")).unwrap();
+        profiles.delete("Missing").unwrap();
+        fs::write(&original, b"marker").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"marker");
+        fs::remove_file(original).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
     }
 
     #[test]
