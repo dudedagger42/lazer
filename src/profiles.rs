@@ -1,0 +1,237 @@
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub dpi: u32,
+    pub brightness: u32,
+    pub color: String,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Profiles {
+    items: Vec<Profile>,
+    #[serde(skip)]
+    path: Option<PathBuf>,
+}
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+impl Profiles {
+    pub fn load() -> Result<Self, String> {
+        Self::load_from(profile_path()?)
+    }
+
+    fn load_from(path: PathBuf) -> Result<Self, String> {
+        match fs::read(&path) {
+            Ok(bytes) => {
+                let profiles: Self = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("Could not parse profiles: {error}"))?;
+                profiles.validate()?;
+                Ok(Profiles {
+                    path: Some(path),
+                    ..profiles
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
+                items: Vec::new(),
+                path: Some(path),
+            }),
+            Err(error) => Err(format!("Could not read profiles: {error}")),
+        }
+    }
+
+    pub fn items(&self) -> &[Profile] {
+        &self.items
+    }
+
+    pub fn save(&mut self, profile: Profile) -> Result<(), String> {
+        validate_profile(&profile)?;
+        let mut updated = self.items.clone();
+        if let Some(existing) = updated.iter_mut().find(|item| item.name == profile.name) {
+            *existing = profile;
+        } else {
+            updated.push(profile);
+        }
+        let next = Self {
+            items: updated,
+            path: self.path.clone(),
+        };
+        next.persist()?;
+        self.items = next.items;
+        Ok(())
+    }
+
+    pub fn delete(&mut self, name: &str) -> Result<(), String> {
+        validate_name(name)?;
+        let updated: Vec<_> = self
+            .items
+            .iter()
+            .filter(|profile| profile.name != name)
+            .cloned()
+            .collect();
+        let next = Self {
+            items: updated,
+            path: self.path.clone(),
+        };
+        next.persist()?;
+        self.items = next.items;
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (index, profile) in self.items.iter().enumerate() {
+            validate_profile(profile)?;
+            if self.items[..index]
+                .iter()
+                .any(|item| item.name == profile.name)
+            {
+                return Err(format!("Duplicate profile name: {}", profile.name));
+            }
+        }
+        Ok(())
+    }
+
+    fn persist(&self) -> Result<(), String> {
+        let path = self.path.clone().map(Ok).unwrap_or_else(profile_path)?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| "Invalid profile storage path".to_owned())?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create profile directory: {error}"))?;
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp_path = parent.join(format!("profiles.{}.{}.tmp", std::process::id(), sequence));
+        let file = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+            .map_err(|error| format!("Could not create temporary profile file: {error}"))?;
+        let result = (|mut file: File| {
+            serde_json::to_writer_pretty(&mut file, self)
+                .map_err(|error| format!("Could not serialize profiles: {error}"))?;
+            file.write_all(b"\n")
+                .map_err(|error| format!("Could not finish profile file: {error}"))?;
+            file.sync_all()
+                .map_err(|error| format!("Could not flush profile file: {error}"))?;
+            drop(file);
+            fs::rename(&temp_path, &path)
+                .map_err(|error| format!("Could not replace profile file: {error}"))?;
+            Ok(())
+        })(file);
+        if result.is_err() {
+            let _ = fs::remove_file(&temp_path);
+        }
+        result
+    }
+}
+
+fn profile_path() -> Result<PathBuf, String> {
+    let local_app_data =
+        std::env::var_os("LOCALAPPDATA").ok_or_else(|| "LOCALAPPDATA is not set".to_owned())?;
+    Ok(PathBuf::from(local_app_data)
+        .join("Lazer")
+        .join("profiles.json"))
+}
+
+fn validate_profile(profile: &Profile) -> Result<(), String> {
+    validate_name(&profile.name)?;
+    if !(100..=30_000).contains(&profile.dpi) {
+        return Err("DPI must be between 100 and 30000".to_owned());
+    }
+    if profile.brightness > 100 {
+        return Err("Brightness must be between 0 and 100".to_owned());
+    }
+    if profile.color.len() != 7
+        || !profile.color.starts_with('#')
+        || !profile.color[1..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err("Color must use #RRGGBB format".to_owned());
+    }
+    Ok(())
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("Profile name cannot be empty".to_owned());
+    }
+    if name.trim() != name {
+        return Err("Profile name cannot start or end with whitespace".to_owned());
+    }
+    if name.chars().count() > 80 {
+        return Err("Profile name cannot exceed 80 characters".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn store() -> (Profiles, PathBuf) {
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("lazer-profiles-{}-{id}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profiles.json");
+        (
+            Profiles {
+                items: Vec::new(),
+                path: Some(path.clone()),
+            },
+            path,
+        )
+    }
+
+    fn profile(name: &str) -> Profile {
+        Profile {
+            name: name.into(),
+            dpi: 800,
+            brightness: 50,
+            color: "#12aBcF".into(),
+        }
+    }
+
+    #[test]
+    fn validates_profile_fields() {
+        assert!(validate_profile(&profile("Desk")).is_ok());
+        let mut invalid = profile("Desk");
+        invalid.dpi = 99;
+        assert!(validate_profile(&invalid).is_err());
+        invalid = profile("Desk");
+        invalid.brightness = 101;
+        assert!(validate_profile(&invalid).is_err());
+        invalid = profile("Desk");
+        invalid.color = "red".into();
+        assert!(validate_profile(&invalid).is_err());
+        invalid = profile(" ");
+        assert!(validate_profile(&invalid).is_err());
+    }
+
+    #[test]
+    fn crud_persists_and_reloads() {
+        let (mut profiles, path) = store();
+        profiles.save(profile("Desk")).unwrap();
+        let mut changed = profile("Desk");
+        changed.dpi = 1600;
+        profiles.save(changed).unwrap();
+        profiles.save(profile("Game")).unwrap();
+        let mut loaded = Profiles::load_from(path.clone()).unwrap();
+        assert_eq!(loaded.items().len(), 2);
+        assert_eq!(loaded.items()[0].dpi, 1600);
+        loaded.delete("Desk").unwrap();
+        let reloaded = Profiles::load_from(path.clone()).unwrap();
+        assert_eq!(reloaded.items().len(), 1);
+        assert_eq!(reloaded.items()[0].name, "Game");
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+}
