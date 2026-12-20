@@ -1,0 +1,83 @@
+# Run after building the Windows release. The test isolates all profile data.
+param([string]$Exe = "$PSScriptRoot\..\target\release\lazer.exe")
+$ErrorActionPreference = 'Stop'
+if (-not ('LazerProbe' -as [type])) {
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class LazerProbe {
+    [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,StringBuilder l);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] public static extern IntPtr SetText(IntPtr h,int m,IntPtr w,string t);
+    [DllImport("kernel32.dll")] public static extern bool GetProcessIoCounters(IntPtr p,[Out] ulong[] counters);
+}
+"@
+}
+function Read-LazerWrites {
+    $counts = New-Object uint64[] 6
+    if (![LazerProbe]::GetProcessIoCounters($app.Handle,$counts)) { throw 'Cannot read I/O counters' }
+    return $counts[4]
+}
+function Send-LazerEvent([int]$Message,[int]$Value) {
+    $null = [LazerProbe]::SendMessage($window,$Message,[IntPtr]$Value,[IntPtr]::Zero)
+}
+function Read-LazerModels {
+    $count = [LazerProbe]::SendMessage($list,0x18B,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+    for ($i=0; $i -lt $count; $i++) {
+        $text = New-Object Text.StringBuilder 1024
+        $null = [LazerProbe]::SendMessage($list,0x189,[IntPtr]$i,$text)
+        $text.ToString()
+    }
+}
+$previous = $env:LOCALAPPDATA
+$root = Join-Path ([IO.Path]::GetTempPath()) ("lazer-" + [guid]::NewGuid())
+try {
+    $env:LOCALAPPDATA = $root
+    $app = Start-Process $Exe -PassThru -WindowStyle Hidden
+} finally { $env:LOCALAPPDATA = $previous }
+try {
+    if (!$app.WaitForInputIdle(10000)) { throw 'Startup timed out' }
+    [uint32]$owner = 0
+    $window = [IntPtr]::Zero
+    do {
+        $window = [LazerProbe]::FindWindowEx([IntPtr]::Zero,$window,'LazerDashboard','Lazer')
+        if ($window -eq [IntPtr]::Zero) { throw 'Missing dashboard' }
+        $null = [LazerProbe]::GetWindowThreadProcessId($window,[ref]$owner)
+    } until ($owner -eq $app.Id)
+    $list = [LazerProbe]::GetDlgItem($window,1)
+    $models = @(Read-LazerModels)
+    if (!$models.Count) { throw 'Empty dashboard' }
+    $models
+    $initial = Read-LazerWrites
+    Start-Sleep -Seconds 5
+    if ((Read-LazerWrites) -ne $initial) { throw 'Idle write detected' }
+    $edit = [LazerProbe]::GetDlgItem($window,6)
+    $null = [LazerProbe]::SetText($edit,12,[IntPtr]::Zero,'#123456')
+    $value = New-Object Text.StringBuilder 128
+    $null = [LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)
+    if ($value.ToString() -ne '#123456') { throw "Edit failed: $value" }
+    # Clear the model list to prove each notification triggers a refresh.
+    foreach ($event in @(@(0x219,7),@(0x218,18))) {
+        $null = [LazerProbe]::SendMessage($list,0x184,[IntPtr]::Zero,[IntPtr]::Zero)
+        1..5 | ForEach-Object { Send-LazerEvent $event[0] $event[1] }
+        Start-Sleep -Milliseconds 1200
+        if (!(Read-LazerModels)) { throw 'Automatic refresh failed' }
+    }
+    Send-LazerEvent 0x111 7
+    if ((Read-LazerWrites) -ne $initial) { throw 'Editing or scanning triggered writes' }
+    Send-LazerEvent 0x111 8
+    $saved = Read-LazerWrites
+    $file = Join-Path $root 'Lazer\profiles.json'
+    if ((Get-Content $file -Raw | ConvertFrom-Json).items[0].color -ne '#123456') { throw 'Edit lost during refresh' }
+    1..10 | ForEach-Object { Send-LazerEvent 0x111 8 }
+    if ((Read-LazerWrites) -ne $saved) { throw 'Unchanged profile triggered writes' }
+    Send-LazerEvent 0x10 0
+    "Passed. Write bytes during save: $($saved-$initial). Idle, edits, rescans and unchanged saves: 0."
+} finally {
+    if (!$app.WaitForExit(500)) { $app.Kill(); $app.WaitForExit() }
+    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+}

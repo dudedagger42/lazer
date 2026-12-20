@@ -42,8 +42,8 @@ fn list(w: HWND, id: i32, msg: u32, s: &str) -> isize {
     unsafe { SendDlgItemMessageW(w, id, msg, 0, wide(s).as_ptr() as isize) }
 }
 fn refresh(w: HWND) -> Result<(), String> {
+    let models = devices::scan().map_err(|e| format!("Unable to refresh device list: {e}"))?;
     list(w, 1, LB_RESETCONTENT, "");
-    let models = devices::scan()?;
     if models.is_empty() {
         list(w, 1, LB_ADDSTRING, "No Razer HID models found");
     }
@@ -207,10 +207,35 @@ fn paint(w: HWND) {
         EndPaint(w, &ps);
     }
 }
+const RESCAN_TIMER: usize = 1;
+
+// One composite device can produce a burst of Windows notifications.
+// Reset the delay on each event, then stop the timer before scanning.
+fn schedule_scan(w: HWND) {
+    unsafe {
+        if SetTimer(w, RESCAN_TIMER, 500, None) == 0 {
+            set(w, 10, "Automatic refresh unavailable. Use Rescan.");
+        }
+    }
+}
 unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
             WM_PAINT => paint(w),
+            WM_DEVICECHANGE if a == DBT_DEVNODES_CHANGED as usize => {
+                schedule_scan(w);
+                return 1;
+            }
+            WM_POWERBROADCAST if a == PBT_APMRESUMEAUTOMATIC as usize => {
+                schedule_scan(w);
+                return 1;
+            }
+            WM_TIMER if a == RESCAN_TIMER => {
+                KillTimer(w, RESCAN_TIMER);
+                if let Err(e) = refresh(w) {
+                    set(w, 10, &e);
+                }
+            }
             WM_COMMAND => {
                 let id = (a & 65535) as i32;
                 if id == 6 && a >> 16 == EN_CHANGE as usize {

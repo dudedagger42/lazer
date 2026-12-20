@@ -1,4 +1,4 @@
-﻿# Lazer
+# Lazer
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
@@ -12,7 +12,7 @@ On Windows with the Rust MSVC toolchain and Visual Studio C++ Build Tools, run:
 cargo run --locked --release
 ```
 
-The standalone executable is target/release/lazer.exe. Use Rescan after connecting a device. The dashboard groups HID interfaces and identical units by product ID. A receiver may appear under its own name.
+The standalone executable is target/release/lazer.exe. The dashboard refreshes on Windows device changes and resume. A half-second delay groups bursts of notifications without idle polling. Use Rescan for a manual refresh. The dashboard groups HID interfaces and identical units by product ID. A receiver may appear under its own name.
 
 ## Profiles
 
@@ -31,3 +31,5 @@ Lazer is an independent project unaffiliated with Razer. All product names belon
 ## Disk activity
 
 Lazer writes profile data only when you explicitly save a new or changed preset or confirm deletion of an existing one. Idle time, rescans, previews, and closing the app trigger no profile writes. Unsaved edits are discarded on exit. There is no periodic autosave or background logging.
+
+On Windows, run `./tests/dashboard.ps1` after a release build to check idle process writes, simulated device and resume events, and profile saving in an isolated temporary directory. Pass `-Exe` with the executable path for a custom Cargo target directory.
