@@ -12,6 +12,7 @@ mod power;
 mod profiles;
 mod scenes;
 mod studio;
+mod updater;
 mod window;
 use lazer_core::{basilisk, devices, peripheral};
 use peripheral::{TARGETS, Target};
@@ -1004,6 +1005,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 return 0;
             }
             WM_PAINT => paint(w),
+            updater::MSG => updater::done(w, settings::UPDATES),
             WM_TIMER if a == display::TIMER => display::tick(w),
             WM_MOUSEWHEEL if studio::advanced() => {
                 let mut pt = POINT {
@@ -1192,6 +1194,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 display::close(w);
                 power::stop_boost(w);
                 keep_lit::close(w);
+                updater::relaunch();
                 PostQuitMessage(0)
             }
             _ => return DefWindowProcW(w, msg, a, b),
@@ -1203,6 +1206,7 @@ fn main() {
     unsafe {
         use windows_sys::Win32::UI::HiDpi::*;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        updater::cleanup();
         let class = wide("LazerDashboard");
         let h = GetModuleHandleW(null());
         let wc = WNDCLASSW {
