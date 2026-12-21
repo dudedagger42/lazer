@@ -11,7 +11,14 @@ def frame(name, colors):
     al=b[...,3:4]
     bg=np.array([30,28,34])/255
     out=bg*(1-al)+rgb*al
-    out=out+B*pal[A]*0.8
+    # Glow colour is blended between neighbouring LEDs: sample at 1/8 size,
+    # blur lightly, and scale back up (cheap enough to do every frame).
+    gc=pal[A]; Hh,Ww=A.shape; s=8
+    small=gc[::s,::s]
+    import cv2
+    small=cv2.GaussianBlur(small,(0,0),1.6)
+    gc=cv2.resize(small,(Ww,Hh),interpolation=cv2.INTER_LINEAR)
+    out=out+B*gc*0.8
     return Image.fromarray((out.clip(0,1)*255).astype(np.uint8))
 def wave(n,xs,ph): return np.array([colorsys.hsv_to_rgb((x+ph)%1,1,1) for x in xs])
 ims=[]

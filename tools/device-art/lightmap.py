@@ -4,7 +4,7 @@ B = glow strength (between keys and around the device), A = LED index for B.
 LED index is local to the device (0..n-1); 255 = none."""
 import json, cv2, numpy as np
 from PIL import Image, ImageFilter
-PAD=28
+PAD=60
 def load(p): return np.array(Image.open(p).convert("RGBA"))
 def padded(a,v=0):
     return cv2.copyMakeBorder(a,PAD,PAD,PAD,PAD,cv2.BORDER_CONSTANT,value=v)
@@ -18,7 +18,21 @@ def nearest(seeds_img):
     vals[1:len(order)+1]=seeds_img[ys[order],xs[order]]
     return vals[lab]
 def blur(m,s): return cv2.GaussianBlur(m.astype(np.float32),(0,0),s)
+def underglow(alpha, close=0, sigma=20, gain=1.25):
+    """Wide, soft light around a silhouette. Small gaps (keyboard to wrist
+    rest) are closed first so no light appears between the parts."""
+    a=(alpha>128).astype(np.uint8)*255
+    if close: a=cv2.morphologyEx(a,cv2.MORPH_CLOSE,np.ones((close,close),np.uint8))
+    # Two blurs: a wide, faint spread plus a softer near glow, both fading
+    # from the edge outward rather than starting at full strength.
+    far=blur(a,sigma*1.8)/255; near=blur(a,sigma*0.6)/255
+    g=(0.55*far+0.45*near)*(1-a/255)*gain
+    return np.clip(g,0,0.85)
 def save(name, base_rgba, light, light_zone, glow, glow_zone, meta):
+    # The photos were exposed for the lit LEDs, which lifts the black finish to grey.
+    b=base_rgba.astype(np.float32); lum=b[...,:3].mean(2,keepdims=True)
+    b[...,:3]=(lum+(b[...,:3]-lum)*0.5)*0.78
+    base_rgba=b.clip(0,255).astype(np.uint8)
     Image.fromarray(padded(base_rgba)).save(f"out/{name}.png")
     lm=np.dstack([light,light_zone,glow,glow_zone]).astype(np.uint8)
     Image.fromarray(lm,"RGBA").save(f"out/{name}-light.png")
@@ -27,9 +41,14 @@ def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None)
     b=load(base); H,W=b.shape[:2]
     lg=padded(np.array(Image.open(legend)))
     zone=np.full((H+2*PAD,W+2*PAD),255,np.uint8)
-    for i,x0,y0,x1,y1,_ in keys:
+    for i,x0,y0,x1,y1,label in keys:
         zone[y0+PAD+inset:y1+PAD-inset,x0+PAD+inset:x1+PAD-inset]=i-first
-    keys_area=(zone!=255).astype(np.float32)
+    # Round media buttons and the dial get no square key glow.
+    halo_keys=np.zeros_like(zone)
+    for i,x0,y0,x1,y1,label in keys:
+        if label or i<135: 
+            if not (name=="huntsman" and 3<=i<25 and (i-3)>=17): halo_keys[y0+PAD+inset:y1+PAD-inset,x0+PAD+inset:x1+PAD-inset]=1
+    keys_area=halo_keys.astype(np.float32)
     light_zone=np.where(lg>0,nearest(zone),255)
     near=nearest(zone)
     edge=np.clip(blur(keys_area,5)-keys_area,0,1)*between
@@ -40,7 +59,7 @@ def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None)
         # Underglow around the silhouette, owned by the nearest perimeter LED.
         seeds=np.full_like(zone,255)
         for i,x,y in outline_leds: cv2.circle(seeds,(int(x)+PAD,int(y)+PAD),3,int(i-first),-1)
-        ring=np.clip(blur(a,10)/255*(1-a/255)*2.2,0,1)
+        ring=underglow(a,close=25)
         gz=nearest(seeds)
         glow_zone=np.where(ring>glow,gz,glow_zone); glow=np.maximum(glow,ring)
     save(name,b,lg,light_zone,(glow*255).astype(np.uint8),glow_zone,{"first":first})
@@ -57,7 +76,7 @@ b=load("dev/basilisk-base.png"); H,W=b.shape[:2]
 wheel=padded(np.array(Image.open("dev/basilisk-wheel.png"))); logo=padded(np.array(Image.open("dev/basilisk-logo.png")))
 light=np.maximum(wheel,logo); lz=np.where(wheel>=logo,0,1).astype(np.uint8); lz[light==0]=255
 a=padded(b[...,3]).astype(np.float32)
-ring=np.clip(blur(a,10)/255*(1-a/255)*2.2,0,1)
+ring=underglow(a)
 inner=np.clip(blur(light,3)/255*0.5,0,1)
 glow=np.maximum(ring,inner); gz=np.where(ring>=inner,2,np.where(blur(wheel,3)>=blur(logo,3),0,1)).astype(np.uint8)
 save("basilisk",b,light,lz,(glow*255).astype(np.uint8),gz,{"first":0})
@@ -76,7 +95,7 @@ near=nearest(seeds)
 logo=padded(np.array(Image.open("dev/firefly-logo.png")))
 light=np.maximum(band*200,logo).astype(np.uint8)
 lz=np.where(light>0,near,255).astype(np.uint8)
-ring=np.clip(blur(band*255,8)/255*(1-a/255)*3.0,0,1)
+ring=underglow(a,sigma=16,gain=1.5)
 glow=np.maximum(ring,np.clip(blur(logo,3)/255*0.5,0,1))
 save("firefly",b,light,lz,(glow*255).astype(np.uint8),near,{"first":201})
 print("baked")

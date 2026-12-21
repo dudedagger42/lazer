@@ -45,6 +45,7 @@ def build(name, img, keys, plate, ring_ids=(), ring_boxes=()):
     im=np.array(Image.open(img).convert("RGBA"))
     rgb=im[...,:3]
     region=np.zeros(rgb.shape[:2],np.uint8); x0,y0,x1,y1=plate; region[y0:y1,x0:x1]=1
+    if name=="huntsman": cv2.circle(region,(1128,50),33,0,-1)   # the redrawn dial stays as drawn
     # Ring LEDs (media keys / dial) keep their photographed shape as the lit mask.
     ring=Image.new("L",(rgb.shape[1],rgb.shape[0]),0)
     # Media buttons light a "C" arc; the volume dial a full ring. Drawn at 4x for smooth edges.
@@ -52,7 +53,7 @@ def build(name, img, keys, plate, ring_ids=(), ring_boxes=()):
         S=4; big=Image.new("L",(ring.width*S,ring.height*S),0); d=ImageDraw.Draw(big)
         for cx in (961,1011,1061):
             r=15.5; d.arc([(cx-r)*S,(50-r)*S,(cx+r)*S,(50+r)*S],105,295,fill=255,width=int(2.6*S))
-        r=19; d.ellipse([(1130-r)*S,(47.5-r)*S,(1130+r)*S,(47.5+r)*S],outline=255,width=int(4*S))
+        r=25; d.ellipse([(1134-r)*S,(45-r)*S,(1134+r)*S,(45+r)*S],outline=255,width=int(4.5*S))
         ring=big.resize(ring.size,Image.LANCZOS)
     base=rgb.copy(); base=unlit(base,region)
     out=np.dstack([base,im[...,3]])
@@ -74,7 +75,7 @@ for i,boxes in fit.items():
         if n=="." and int(i)>3+5*22: label="del"
         hk.append([int(i),x0,y0,x1,y1,label])
 hk+= [[i,*b,""] for i,b in zip(ring_ids,ring_boxes)]
-build("huntsman","dev/huntsman.png",hk,(0,0,1150,362),ring_ids,ring_boxes)
+build("huntsman","dev/huntsman.png",hk,(0,0,1154,362),ring_ids,ring_boxes)
 bk=json.load(open("dev/blade-keys.json"))
 build("blade","dev/blade-deck.png",bk,(104,82,966,410))
 json.dump({"huntsman":hk,"blade":bk},open("dev/zones-keys.json","w"))

@@ -11,14 +11,22 @@ def soften(m,s=0.8):
 im=np.array(Image.open("dev/basilisk.png").convert("RGBA")); rgb=im[...,:3].copy(); a=im[...,3]
 H,W=a.shape
 wheel=bright_mask(rgb,(180,85,250,225),150)
-logo=bright_mask(rgb,(140,490,260,560),120)
-lit=cv2.dilate(np.maximum(wheel,logo),np.ones((3,3),np.uint8),iterations=2)
+# The logo is overexposed in the photo: trace only its brightest core,
+# smooth it at 5x, and paint out the bloom around it.
+x0,y0,x1,y1=130,470,270,580
+core=(rgb[y0:y1,x0:x1].astype(np.float32).mean(2)>225).astype(np.uint8)*255
+big=cv2.GaussianBlur(cv2.resize(core,None,fx=5,fy=5,interpolation=cv2.INTER_CUBIC),(0,0),2.5)
+big=((big>127)*255).astype(np.uint8)
+logo=np.zeros(rgb.shape[:2],np.uint8)
+logo[y0:y1,x0:x1]=cv2.resize(big,(x1-x0,y1-y0),interpolation=cv2.INTER_AREA)
+bloom=bright_mask(rgb,(x0,y0,x1,y1),55)
+lit=cv2.dilate(np.maximum(np.maximum(wheel,bloom),logo),np.ones((3,3),np.uint8),iterations=3)
 base=cv2.inpaint(rgb,lit,4,cv2.INPAINT_TELEA)
 base=(base.astype(np.float32).mean(2,keepdims=True).repeat(3,2)*0.9).astype(np.uint8)
 Image.fromarray(np.dstack([base,a])).save("dev/basilisk-base.png")
 zones={"0":{"mask":"wheel"},"1":{"mask":"logo"},"2":{"glow":"outline"}}
 Image.fromarray(soften(wheel)).save("dev/basilisk-wheel.png")
-Image.fromarray(soften(logo)).save("dev/basilisk-logo.png")
+Image.fromarray(logo).save("dev/basilisk-logo.png")
 json.dump(zones,open("dev/basilisk-zones.json","w"))
 # ---- Firefly: rotate so the hub points away from the user; 15 edge LEDs.
 f=Image.open("dev/firefly.png").convert("RGBA").rotate(90,expand=True)
