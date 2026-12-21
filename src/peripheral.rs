@@ -77,7 +77,7 @@ pub const TARGETS: [Target; 5] = [
         name: "All supported",
         key: Some("all"),
         zones: ["GROUP 1", "GROUP 2", "GROUP 3"],
-        subtitle: "SHARED PALETTE   /   ALL CONNECTED MODELS",
+        subtitle: "SYNC LIGHTING   /   ALL CONNECTED MODELS",
     },
 ];
 
@@ -104,7 +104,48 @@ fn identify(d: &HidDevice, tx: u8) -> Result<(), String> {
     }
     Err("Firmware check failed".into())
 }
+// Use the keyboard's static effect for solid colors. Storage 0 requests
+// a volatile change only. Do not persist settings or alter idle timers.
+fn blade_static(color: u32) -> Packet {
+    let [r, g, b, _] = color.to_le_bytes();
+    packet(transaction(0x029f), 15, 2, &[0, 5, 1, 0, 0, 1, r, g, b])
+}
+fn is_static(pid: u16, colors: [u32; 3]) -> bool {
+    pid == 0x029f && colors == [colors[0]; 3]
+}
+fn static_reply(reply: &Packet) -> Option<Result<(), String>> {
+    if reply[0] != 0
+        || reply[2] != transaction(0x029f)
+        || reply[3..6] != [0; 3]
+        || reply[7..9] != [15, 2]
+        || reply[89] != crc(reply)
+    {
+        return None;
+    }
+    match reply[1] {
+        0 | 1 => None,
+        2 => Some(Ok(())),
+        n => Some(Err(format!("Static effect rejected (status {n})"))),
+    }
+}
+fn check_static(d: &HidDevice) -> Result<(), String> {
+    for _ in 0..6 {
+        sleep(Duration::from_millis(20));
+        let mut reply = [0; 91];
+        if d.get_feature_report(&mut reply)
+            .map_err(|e| e.to_string())?
+            == 91
+            && let Some(result) = static_reply(&reply)
+        {
+            return result;
+        }
+    }
+    Err("Static effect unconfirmed".into())
+}
 fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
+    if is_static(pid, colors) {
+        return vec![blade_static(colors[0])];
+    }
     let tx = transaction(pid);
     let mut result = Vec::new();
     if pid == 0x0c00 {
@@ -148,6 +189,9 @@ fn send(pid: u16, colors: [u32; 3]) -> Result<(), String> {
     identify(&d, transaction(pid))?;
     for p in reports(pid, colors) {
         d.send_feature_report(&p).map_err(|e| e.to_string())?;
+        if is_static(pid, colors) {
+            return check_static(&d);
+        }
         sleep(Duration::from_millis(4));
     }
     Ok(())
@@ -155,6 +199,9 @@ fn send(pid: u16, colors: [u32; 3]) -> Result<(), String> {
 pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
     if t.pid != 0 {
         send(t.pid, colors).map_err(|e| format!("{}: {e}", t.name))?;
+        if is_static(t.pid, colors) {
+            return Ok("Blade accepted static lighting. Check that it stays on.".into());
+        }
         return Ok(format!(
             "Lighting sent to {}. Check the colors on the device.",
             t.name
@@ -168,10 +215,13 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
             .any(|d| d.id == format!("1532:{:04x}", device.pid))
         {
             "offline"
-        } else if send(device.pid, colors).is_ok() {
-            "sent"
         } else {
-            "failed"
+            match send(device.pid, colors) {
+                Ok(()) if is_static(device.pid, colors) => "static accepted",
+                Ok(()) => "sent",
+                Err(_) if is_static(device.pid, colors) => "static failed or unconfirmed",
+                Err(_) => "failed",
+            }
         };
         summary.push(format!("{}: {status}", device.name));
     }
@@ -210,5 +260,55 @@ fn live_probe() {
     for t in &TARGETS[1..4] {
         identify(&open(t.pid).unwrap(), transaction(t.pid)).unwrap();
         println!("{} answered", t.name);
+    }
+}
+
+#[test]
+#[ignore = "read-only keyboard backlight levels"]
+fn live_backlight() {
+    for pid in [0x029f, 0x0226] {
+        let d = open(pid).unwrap();
+        for store in [0, 1] {
+            let tx = transaction(pid);
+            let p = packet(tx, 15, 0x84, &[store, 5, 0]);
+            d.send_feature_report(&p).unwrap();
+            sleep(Duration::from_millis(40));
+            let mut r = [0; 91];
+            assert_eq!(d.get_feature_report(&mut r).unwrap(), 91);
+            assert_eq!(r[89], crc(&r));
+            assert_eq!(r[7..9], [15, 0x84]);
+            println!(
+                "{pid:x} storage {store} status {} led {} brightness {}",
+                r[1], r[10], r[11]
+            );
+        }
+    }
+}
+
+#[test]
+fn blade_solid_color_uses_volatile_effect() {
+    let frames = reports(0x029f, [0x563412; 3]);
+    assert_eq!(frames.len(), 1);
+    let mut p = frames[0];
+    assert_eq!(p[6..18], [9, 15, 2, 0, 5, 1, 0, 0, 1, 0x12, 0x34, 0x56]);
+    assert_eq!(p[89], crc(&p));
+    p[1] = 1;
+    assert!(static_reply(&p).is_none());
+    p[1] = 2;
+    assert_eq!(static_reply(&p), Some(Ok(())));
+    p[1] = 3;
+    assert!(static_reply(&p).unwrap().is_err());
+    p[89] ^= 1;
+    assert!(static_reply(&p).is_none());
+}
+#[test]
+fn solid_rgb_repeated_in_every_strip_and_key() {
+    for (pid, rows, offset, count) in [(0x0226, 9, 14, 22), (0x0c00, 1, 11, 15)] {
+        for p in reports(pid, [0x563412; 3]).iter().take(rows) {
+            assert_eq!(
+                p[offset..offset + count * 3],
+                [0x12, 0x34, 0x56].repeat(count)
+            );
+        }
     }
 }

@@ -104,7 +104,14 @@ try {
         }
     }
     Send-LazerEvent 0x111 34
+    Send-LazerEvent 0x111 36
+    Send-LazerEvent 0x111 (0x1000000 + 28)
+    Send-LazerEvent 0x111 21
+    Send-LazerEvent 0x111 35
+    Send-LazerEvent 0x111 24
     Send-LazerEvent 0x111 8
+    $sync = (Get-Content $file -Raw | ConvertFrom-Json).items | Where-Object target -eq 'all'
+    if ($sync.color -ne '#FF3871' -or $sync.wheel -or $sync.logo) { throw 'Single-color sync saved extra zones' }
     if ('all' -notin (Get-Content $file -Raw | ConvertFrom-Json).items.target) { throw 'Missing shared profile' }
     Send-LazerEvent 0x111 13
     $null=[LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)

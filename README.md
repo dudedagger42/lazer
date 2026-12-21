@@ -2,7 +2,7 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.5 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
+**0.5.1 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
 
 | Device | USB product ID | Groups 1 / 2 / 3 | Status |
 |---|---|---|---|
@@ -11,7 +11,9 @@ A small, independent Windows desktop utility for Razer peripherals, written in R
 | Firefly | 0c00 | Three consecutive five-LED sections | Firmware read verified, lighting experimental |
 | Blade | 029f | Left / center / right keyboard columns | Firmware read verified, lighting experimental |
 
-**All supported** uses its own three colors and sends them to the corresponding groups on each connected model. It never applies DPI. The status line reports each transfer separately. Shared lighting does not edit individual profiles. If more than one unit of a model is present, disconnect duplicates before applying.
+**All supported** and **Blade** start in **One color** mode. One color sends the same RGB values to every zone. Choose **Zones** for three independent colors. Older multi-color profiles reopen in Zones. Saving in One color replaces the profile's other two colors, so use a new name to keep both versions.
+
+A solid Blade color requests the keyboard's volatile static effect. Lazer checks the command response without repeatedly refreshing the lighting. An accepted command cannot guarantee that the keyboard will remain lit. Three different colors use the experimental custom frames from v0.5 instead. It never applies DPI. The status line reports each transfer separately. Shared lighting does not edit individual profiles. If more than one unit of a model is present, disconnect duplicates before applying.
 
 A hardware test is still needed for the additional lighting layouts. Public references disagree on the Huntsman row count. This preview uses six key rows, two edge rows and one wrist-rest row as a working assumption. The Blade layout assumes 16 columns. The device illustrations are schematic.
 
@@ -58,3 +60,5 @@ Lazer is an independent project unaffiliated with Razer. All product names belon
 - [Device IDs and matrix dimensions](https://hyperb1iss.github.io/uchroma/reference/razer-device-database.html)
 
 Run `cargo test live_probe -- --ignored --nocapture` with the Huntsman, Firefly and Blade connected to check read-only firmware communication. The Windows dashboard test in tests/dashboard.ps1 exercises profiles in an isolated temporary folder and sends no lighting commands.
+
+- [Keyboard static effect format](https://github.com/hex-dump/perihub/blob/main/docs/protocols/razer-keyboards.md)

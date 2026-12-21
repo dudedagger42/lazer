@@ -1,4 +1,4 @@
-# First test: 0.5 preview (Windows)
+# First test: 0.5.1 preview (Windows)
 
 DPI read and apply were exercised by the user on the previous release. This checklist covers the updated interface and confirms that apply still verifies its result.
 
@@ -17,4 +17,9 @@ DPI read and apply were exercised by the user on the previous release. This chec
 - Connect the Huntsman keyboard (`1532:0226`), Firefly mouse mat (`1532:0c00`), or Blade laptop keyboard (`1532:029f`). Check that the device picker and illustration reflect the selected model.
 - Save distinct colors under the same profile name for two targets. Switch between targets and reload the saved profiles. Confirm each target retains its own colors and legacy profiles remain available under Basilisk.
 - With other RGB controllers closed, choose three distinct colors and apply lighting to one selected device. Check the Huntsman keys, edge, and wrist rest, the three Firefly strip sections, or the Blade keyboard's left, center, and right groups. Verify the other devices retain their previous lighting. Record the model ID, status, and visible colors.
-- Select **All supported** and apply three shared colors with multiple supported devices present. Record which devices changed and any errors or skipped devices. Repeat with one supported device disconnected and check the result for the devices still present.
+- Select **All supported** and choose **Zones** to apply three shared colors with multiple supported devices present. Record which devices changed and any errors or skipped devices. Repeat with one supported device disconnected and check the result for the devices still present.
+
+
+## One color and Blade timeout
+
+Select All supported, One color, Exact, 100% and #FF0000. Apply lighting once. Check each device and note the Blade status. Wait 30 seconds without typing. If the laptop lighting turns off, check whether pressing a key wakes it. Repeat with #00FF00 and #0000FF to distinguish swapped channels from brightness differences.

@@ -13,8 +13,17 @@ struct Draft {
 }
 const FIELDS: [i32; 6] = [3, 4, 5, 6, 28, 29];
 thread_local! {
+    static SOLID:std::cell::Cell<[bool;5]>=const{std::cell::Cell::new([false,false,false,true,true])};
     static CURRENT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
     static DRAFTS:std::cell::RefCell<[Option<Draft>;5]>=const{std::cell::RefCell::new([const{None};5])};
+}
+fn solid() -> bool {
+    SOLID.get()[CURRENT.get()]
+}
+fn set_solid(on: bool) {
+    let mut flags = SOLID.get();
+    flags[CURRENT.get()] = on;
+    SOLID.set(flags);
 }
 fn target() -> Target {
     TARGETS[CURRENT.get()]
@@ -53,7 +62,7 @@ fn select(w: HWND, index: usize) -> Result<(), String> {
         w,
         10,
         if index == 4 {
-            "Apply lighting sends the three groups to all supported devices. DPI stays unchanged."
+            "Apply lighting sends this preview to all four models. DPI stays unchanged."
         } else {
             "Edit a local profile or apply lighting to this device."
         },
@@ -147,6 +156,20 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             return select(w, index as usize);
         }
         34 => return select(w, 4),
+        35 | 36 => {
+            set_solid(id == 35);
+            tab(w, true);
+            set(
+                w,
+                10,
+                if solid() {
+                    "One color covers every zone. Select Zones to edit the other colors."
+                } else {
+                    "Zones use different physical layouts on each device."
+                },
+            );
+            return Ok(());
+        }
         13 | 14 => {
             if id == 13 && CURRENT.get() != 0 {
                 select(w, 0)?;
@@ -257,6 +280,10 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                 set(w, 6, &p.color);
                 set(w, 28, p.wheel.as_deref().unwrap_or(&p.color));
                 set(w, 29, p.logo.as_deref().unwrap_or(&p.color));
+                if matches!(target().pid, 0 | 0x029f) {
+                    set_solid(p.wheel.is_none() && p.logo.is_none());
+                    tab(w, true);
+                }
                 set(
                     w,
                     10,
@@ -276,8 +303,8 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                     .map_err(|_| "Enter brightness from 0 to 100.")?,
                 color: field(w, 6),
                 vivid: vivid(w),
-                wheel: (field(w, 28) != field(w, 6)).then(|| field(w, 28)),
-                logo: (field(w, 29) != field(w, 6)).then(|| field(w, 29)),
+                wheel: (!solid() && field(w, 28) != field(w, 6)).then(|| field(w, 28)),
+                logo: (!solid() && field(w, 29) != field(w, 6)).then(|| field(w, 29)),
             };
             db.save(p)?;
             reload(w)?;
@@ -339,9 +366,13 @@ fn tab(w: HWND, light: bool) {
         );
         for id in [
             4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            32, 33,
+            32, 33, 35, 36,
         ] {
-            let visible = matches!(id, 5 | 6 | 20..=25 | 28..=33) == light;
+            let visible = match id {
+                35 | 36 => light && matches!(target().pid, 0 | 0x029f),
+                28 | 29 | 31 => light && !solid(),
+                _ => matches!(id, 5 | 6 | 20..=25 | 30 | 32 | 33) == light,
+            };
             ShowWindow(GetDlgItem(w, id), if visible { SW_SHOWNA } else { SW_HIDE });
         }
         RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -361,6 +392,9 @@ fn block(dc: HDC, x: i32, y: i32, width: i32, height: i32, c: u32) {
 }
 const ZONES: [i32; 3] = [28, 29, 6];
 fn active_zone(w: HWND) -> i32 {
+    if solid() {
+        return 6;
+    }
     let id = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) >> 1 & 127 } as i32;
     if ZONES.contains(&id) { id } else { 6 }
 }
@@ -408,7 +442,8 @@ fn zone_colors(w: HWND) -> Result<[u32; 3], String> {
         .ok_or("Enter brightness from 0 to 100.")?;
     let mut colors = [0; 3];
     for (i, id) in ZONES.into_iter().enumerate() {
-        let c = rgb(&field(w, id)).ok_or("Use #RRGGBB for every lighting zone.")?;
+        let c = rgb(&field(w, if solid() { 6 } else { id }))
+            .ok_or("Use #RRGGBB for every lighting zone.")?;
         colors[i] = dim(if vivid(w) { boost(c) } else { c }, amount);
     }
     Ok(colors)
@@ -427,7 +462,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.1");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, target().name);
@@ -452,6 +487,13 @@ fn paint(w: HWND) {
             label(dc, 524, 166, 20, GREEN, "STATIC LIGHTING");
             for (i, title) in target().zones.iter().enumerate() {
                 let x = 524 + i as i32 * 144;
+                if solid() {
+                    if i == 2 {
+                        label(dc, x, 204, 13, GREEN, "ALL ZONES");
+                    }
+                    block(dc, x, 256, 130, 4, colors[i]);
+                    continue;
+                }
                 label(
                     dc,
                     x,
@@ -472,7 +514,11 @@ fn paint(w: HWND) {
                 273,
                 13,
                 MUTED,
-                "Select a field above, then choose a color or type #RRGGBB.",
+                if solid() {
+                    "Choose a swatch or type one #RRGGBB color."
+                } else {
+                    "Select a field above, then choose a color or type #RRGGBB."
+                },
             );
             label(dc, 524, 355, 13, MUTED, "BRIGHTNESS  %");
             label(
@@ -578,7 +624,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14);
-    let chosen = if id == 34 {
+    let chosen = if matches!(id, 35 | 36) {
+        (id == 35) == solid()
+    } else if id == 34 {
         CURRENT.get() == 4
     } else if matches!(id, 32 | 33) {
         (id == 33) == vivid(w)
@@ -688,7 +736,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=34) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=36) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -773,6 +821,8 @@ fn main() {
         for (id, x, y, width, height, text) in [
             (13, 252, 0, 168, 54, "MOUSE DPI"),
             (34, 786, 81, 186, 40, "All supported"),
+            (35, 524, 214, 130, 36, "One color"),
+            (36, 668, 214, 130, 36, "Zones"),
             (14, 420, 0, 136, 54, "LIGHTING"),
             (1, 12, 124, 228, 224, ""),
             (7, 153, 74, 79, 32, "Rescan"),
