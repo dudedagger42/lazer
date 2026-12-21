@@ -916,7 +916,7 @@ const RESCAN_TIMER: usize = 1;
 fn schedule_scan(w: HWND) {
     unsafe {
         if SetTimer(w, RESCAN_TIMER, 500, None) == 0 {
-            set(w, 10, "Automatic refresh unavailable. Use Rescan.");
+            set(w, 10, "Automatic refresh unavailable. Press F5 to rescan.");
         }
     }
 }
@@ -1313,6 +1313,13 @@ fn main() {
                 if KEY_NAV.replace(keys) != keys {
                     RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
                 }
+            }
+            // F5 rescans devices; Lazer also rescans on plug and unplug.
+            if msg.message == WM_KEYDOWN && msg.wParam == 0x74 {
+                if msg.lParam & (1 << 30) == 0 {
+                    SendMessageW(w, WM_COMMAND, 96, 0);
+                }
+                continue;
             }
             if msg.message == WM_KEYDOWN
                 && (msg.wParam == 0x7a || (msg.wParam == 27 && window::fullscreen()))

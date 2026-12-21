@@ -82,7 +82,7 @@ On Windows with the Rust MSVC toolchain and Visual Studio C++ Build Tools, run:
 cargo run --locked --release
 ```
 
-The standalone executable is `target/release/lazer.exe`. The dashboard refreshes on Windows device changes and resume. A half-second delay groups bursts of notifications without idle polling. Use Rescan for a manual refresh.
+The standalone executable is `target/release/lazer.exe`. The dashboard refreshes on Windows device changes and resume. A half-second delay groups bursts of notifications without idle polling. Press F5 for a manual refresh.
 
 ## Profiles
 
