@@ -283,20 +283,22 @@ fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     }
     frames(pid, colors)
 }
+/// Which of the three Base lighting zones a device's LED belongs to, by its
+/// index within the device. The mouse's three LEDs are its three zones.
+pub fn zone(pid: u16, index: usize) -> usize {
+    match pid {
+        0x0c00 => index / 5,
+        0x029f => (index % 16) * 3 / 16,
+        0x0226 => match index / 22 {
+            0..=5 => 0,
+            6 | 7 => 1,
+            _ => 2,
+        },
+        _ => index.min(2),
+    }
+}
 fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
-    pixel_frames(pid, |index| {
-        let zone = match pid {
-            0x0c00 => index / 5,
-            0x029f => (index % 16) * 3 / 16,
-            0x0226 => match index / 22 {
-                0..=5 => 0,
-                6 | 7 => 1,
-                _ => 2,
-            },
-            _ => unreachable!(),
-        };
-        colors[zone]
-    })
+    pixel_frames(pid, |index| colors[zone(pid, index)])
 }
 // Each board's frame layout is identical for Base and Advanced. Only
 // the lookup for a particular LED's color changes between the two views.

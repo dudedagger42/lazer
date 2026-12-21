@@ -606,7 +606,6 @@ fn paint(w: HWND) {
         let colors = zone_colors(w).unwrap_or([0; 3]);
         window::offset(dc, ex / 2, 0);
         match target().pid {
-            0x00ab => art::mouse(dc, 302, 182, colors),
             0 => {
                 for (i, t) in TARGETS[..4].iter().enumerate() {
                     let y = 190 + 54 * i as i32;
@@ -616,7 +615,20 @@ fn paint(w: HWND) {
                     }
                 }
             }
-            pid => art::peripheral(dc, 302, 182, pid, colors),
+            pid => {
+                // The device's picture, lit as the zones would light it.
+                let (d, first, count) = match pid {
+                    0x00ab => (0, 0, 3),
+                    0x0226 => (1, 3, 198),
+                    0x0c00 => (2, 201, 15),
+                    _ => (3, 216, 96),
+                };
+                let mut frame = vec![0; 312];
+                for i in 0..count {
+                    frame[first + i] = colors[peripheral::zone(pid, i)];
+                }
+                crate::device_art::draw(dc, d, [292, 166, 190, 266], &frame, PANEL);
+            }
         }
         window::offset(dc, ex - ex / 2, 0);
         if light {
@@ -1094,7 +1106,9 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 item.rcItem = window::logical_rect(item.rcItem);
                 draw_control(w, &item);
                 RestoreDC(item.hDC, saved);
-                BitBlt(screen_dc, r.left, r.top, bw, bh, mem, r.left, r.top, SRCCOPY);
+                BitBlt(
+                    screen_dc, r.left, r.top, bw, bh, mem, r.left, r.top, SRCCOPY,
+                );
                 SelectObject(mem, old_bmp);
                 DeleteObject(bmp);
                 DeleteDC(mem);
