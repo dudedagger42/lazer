@@ -624,7 +624,6 @@ pub fn paint(dc: HDC) {
         56 => display::paint(dc),
         _ => performance(dc, s),
     });
-
 }
 fn performance(dc: HDC, s: &State) {
     card(dc, 36, 150, 536, 425);

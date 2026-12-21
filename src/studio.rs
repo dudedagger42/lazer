@@ -204,7 +204,9 @@ fn sync(w: HWND) {
         EnableWindow(GetDlgItem(w, 121), animation as i32);
         EnableWindow(GetDlgItem(w, 132), (count > 0) as i32);
         if advanced() && animation && !paused {
-            SetTimer(w, TIMER, 60, None);
+            // About 30 frames per second; each device worker drops frames it
+            // cannot keep up with, so a slow device never delays the others.
+            SetTimer(w, TIMER, 33, None);
         } else {
             KillTimer(w, TIMER);
         }
@@ -238,12 +240,15 @@ pub fn tick(w: HWND) {
     unsafe {
         InvalidateRect(
             w,
-            &window::physical_rect(RECT {
-                left: 180,
-                top: 136,
-                right: 800,
-                bottom: 596,
-            }),
+            &{
+                let [x, y, w, h] = canvas::view();
+                window::physical_rect(RECT {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                })
+            },
             0,
         );
     }
@@ -400,7 +405,9 @@ pub fn pointer(w: HWND, msg: u32, b: isize) {
                 );
             }
             Some(Drag::Hue) => e.assign(Some(hue((rx - 815).clamp(0, 169) as f32 / 170.))),
-            Some(Drag::Speed) => e.layer_mut().speed = ((rx - 815) * 100 / 169).clamp(1, 100) as u32,
+            Some(Drag::Speed) => {
+                e.layer_mut().speed = ((rx - 815) * 100 / 169).clamp(1, 100) as u32
+            }
             None => {}
         }
         if up {

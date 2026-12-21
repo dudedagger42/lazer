@@ -208,7 +208,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             );
             return Ok(());
         }
-        14 if studio::last_advanced()=>return studio::command(w,91),
+        14 if studio::last_advanced() => return studio::command(w, 91),
         14 => {
             tab(w, true);
             set(
@@ -444,10 +444,10 @@ fn tab(w: HWND, light: bool) {
         );
         for id in [
             4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            32, 33, 35, 36, 37, 38,40,
+            32, 33, 35, 36, 37, 38, 40,
         ] {
             let visible = match id {
-                40=>light&&target().pid==0x029f,
+                40 => light && target().pid == 0x029f,
                 37 => light && matches!(target().pid, 0 | 0x029f) && solid(),
                 35 | 36 | 38 => light && matches!(target().pid, 0 | 0x029f),
                 28 | 29 | 31 => light && !solid(),
@@ -548,25 +548,33 @@ fn paint(w: HWND) {
         let dc = BeginPaint(w, &mut ps);
         window::map_parent(dc);
         let light = lighting(w);
-        let (dx,dy)=window::extra();
-        let (width,height)=(1000+dx,648+dy);
-        if !studio::advanced(){block(dc,0,0,width,height,BG);}
-        block(dc,0,0,width,54,SIDEBAR);
-        block(dc,0,54,width,1,LINE);
-        art::logo(dc,25,17);
-        label(dc,71,11,22,WHITE,"Lazer");
-        icon(dc,876+dx,20,14,MUTED,"\u{e72e}");
-        label(dc,898+dx,17,14,MUTED,"Local only");
-        block(dc,0,598+dy,width,50,BG);
-        block(dc,0,598+dy,width,1,LINE);
-        icon(dc,18,617+dy,16,MUTED,"\u{e946}");
-        if !studio::advanced(){window::offset(dc,dx/2,dy/2);}
+        let (dx, dy) = window::extra();
+        let (width, height) = (1000 + dx, 648 + dy);
+        if !studio::advanced() {
+            block(dc, 0, 0, width, height, BG);
+        }
+        block(dc, 0, 0, width, 54, SIDEBAR);
+        block(dc, 0, 54, width, 1, LINE);
+        art::logo(dc, 25, 17);
+        label(dc, 71, 11, 22, WHITE, "Lazer");
+        icon(dc, 876 + dx, 20, 14, MUTED, "\u{e72e}");
+        label(dc, 898 + dx, 17, 14, MUTED, "Local only");
+        block(dc, 0, 598 + dy, width, 50, BG);
+        block(dc, 0, 598 + dy, width, 1, LINE);
+        icon(dc, 18, 617 + dy, 16, MUTED, "\u{e946}");
+        if !studio::advanced() {
+            window::offset(dc, dx / 2, dy / 2);
+        }
         if power::visible() {
             power::paint(dc);
             EndPaint(w, &ps);
             return;
         }
-        if studio::home(){studio::paint(dc);EndPaint(w,&ps);return;}
+        if studio::home() {
+            studio::paint(dc);
+            EndPaint(w, &ps);
+            return;
+        }
         if studio::advanced() {
             let buffer = CreateCompatibleDC(dc);
             let mut bounds = RECT::default();
@@ -577,9 +585,9 @@ fn paint(w: HWND) {
             } else {
                 let prev = SelectObject(buffer, bitmap);
                 window::map_parent(buffer);
-                block(buffer,0,55,width,height-105,BG);
+                block(buffer, 0, 55, width, height - 105, BG);
                 studio::paint(buffer);
-                BitBlt(dc,0,55,width,height-105,buffer,0,55,SRCCOPY);
+                BitBlt(dc, 0, 55, width, height - 105, buffer, 0, 55, SRCCOPY);
                 SelectObject(buffer, prev);
             }
             DeleteObject(bitmap);
@@ -799,7 +807,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     let primary = !disabled && matches!(id, 12 | 30 | 44 | 53 | 66 | 127);
     let swatch = (20..=25).contains(&id);
     let surface = match id {
-        7 | 9 | 13 | 14 | 90 | 91 |104|111|119..=122|124..=126|129=> SIDEBAR,
+        7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 => SIDEBAR,
         34 | 38 | 40 | 41 | 54..=56 | 96 | 97 | 128 => BG,
         _ => PANEL,
     };
@@ -913,10 +921,19 @@ fn schedule_scan(w: HWND) {
 unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
-            WM_DPICHANGED if b!=0=>{
-                let rect=&*(b as *const RECT);
-                SetWindowPos(w,null_mut(),rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,SWP_NOZORDER|SWP_NOACTIVATE);
-                window::resize(w);return 0;
+            WM_DPICHANGED if b != 0 => {
+                let rect = &*(b as *const RECT);
+                SetWindowPos(
+                    w,
+                    null_mut(),
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                window::resize(w);
+                return 0;
             }
             WM_GETMINMAXINFO => {
                 window::min_size(b);
@@ -1024,7 +1041,10 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     InvalidateRect(
                         w,
                         &window::physical_rect(RECT {
-                            left:280+window::extra().0/2,top:150+window::extra().1/2,right:972+window::extra().0/2,bottom:447+window::extra().1/2,
+                            left: 280 + window::extra().0 / 2,
+                            top: 150 + window::extra().1 / 2,
+                            right: 972 + window::extra().0 / 2,
+                            bottom: 447 + window::extra().1 / 2,
                         }),
                         0,
                     );
@@ -1048,12 +1068,14 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 let saved = SaveDC(item.hDC);
                 // Fill the exact physical bounds first. DPI rounding can otherwise
                 // leave a one-pixel strip of the native button background.
-                let bg=match item.CtlID{
-                    1|2|7|9|13|14|90|91|104|111|119..=122|124..=126|129=>SIDEBAR,
-                    34|38|40|41|54..=56|92..=97=>BG,
-                    _=>PANEL,
+                let bg = match item.CtlID {
+                    1 | 2 | 7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 => {
+                        SIDEBAR
+                    }
+                    34 | 38 | 40 | 41 | 54..=56 | 92..=97 => BG,
+                    _ => PANEL,
                 };
-                fill(item.hDC,item.rcItem,bg);
+                fill(item.hDC, item.rcItem, bg);
                 window::map(item.hDC);
                 item.rcItem = window::logical_rect(item.rcItem);
                 draw_control(w, &item);
@@ -1108,9 +1130,10 @@ fn main() {
             right: 1000,
             bottom: 648,
         };
-        let dpi=GetDpiForSystem().clamp(96,144);
-        r.right=r.right*dpi as i32/96;r.bottom=r.bottom*dpi as i32/96;
-        AdjustWindowRectExForDpi(&mut r,style,0,0,dpi);
+        let dpi = GetDpiForSystem().clamp(96, 144);
+        r.right = r.right * dpi as i32 / 96;
+        r.bottom = r.bottom * dpi as i32 / 96;
+        AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let w = CreateWindowExW(
             0,
             class.as_ptr(),

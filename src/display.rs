@@ -284,7 +284,10 @@ fn battery_sync() -> Result<()> {
         change(now, want)?;
         let after = refresh()?;
         if after.hz != want {
-            return Err(format!("Windows reported {} Hz after requesting {want} Hz.", after.hz));
+            return Err(format!(
+                "Windows reported {} Hz after requesting {want} Hz.",
+                after.hz
+            ));
         }
     }
     Ok(())
@@ -430,7 +433,8 @@ pub fn paint(dc: HDC) {
             )
         } else {
             if s.battery && on_battery() {
-                "On battery Lazer keeps 60 Hz. Turn off Automatic below to choose another rate.".into()
+                "On battery Lazer keeps 60 Hz. Turn off Automatic below to choose another rate."
+                    .into()
             } else {
                 "Select an available rate for a 15-second preview.".into()
             }

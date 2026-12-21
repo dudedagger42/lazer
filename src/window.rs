@@ -15,11 +15,13 @@ fn scaled(v: i32, n: i32, d: i32) -> i32 {
     ((v as i64 * n as i64 + (v.signum() * d / 2) as i64) / d as i64) as i32
 }
 impl Layout {
-    fn fit(w:i32,h:i32,dpi:u32) -> Self {
+    fn fit(w: i32, h: i32, dpi: u32) -> Self {
         // Physical UI density is bounded by display DPI. Larger clients
         // expand the workspace instead of magnifying every control.
-        let cap=(dpi as i32).clamp(96,144);
-        let (n, d) = if w*96>=1000*cap && h*96>=648*cap{(cap,96)}else if w * 648 < h * 1000 {
+        let cap = (dpi as i32).clamp(96, 144);
+        let (n, d) = if w * 96 >= 1000 * cap && h * 96 >= 648 * cap {
+            (cap, 96)
+        } else if w * 648 < h * 1000 {
             (w, 1000)
         } else {
             (h, 648)
@@ -46,24 +48,34 @@ thread_local! {
     static SAVED:Cell<Option<(isize,WINDOWPLACEMENT)>>=const{Cell::new(None)};
 }
 
-pub fn extra()->(i32,i32){EXTRA.get()}
-pub fn offset(dc:HDC,x:i32,y:i32){
-    let l=LAYOUT.get();
-    unsafe{OffsetViewportOrgEx(dc,l.px(x),l.px(y),null_mut());}
+pub fn extra() -> (i32, i32) {
+    EXTRA.get()
 }
-fn place(id:i32,mut r:RECT)->RECT{
-    let (dx,dy)=extra();
-    let (x,y)=match id{
-        13|14=>(dx/2,0),
-        90|91=>(dx,0),
-        10=>{r.right+=dx;(0,dy)},
-        105..=110|130|131|141|142=>(0,dy),
-        127|148=>(dx,dy),
-        111..=120|125|126|132|143..=147=>(dx,0),
-        100..=104|121..=124|129|133..=140=>(0,0),
-        _=>(dx/2,dy/2)
+pub fn offset(dc: HDC, x: i32, y: i32) {
+    let l = LAYOUT.get();
+    unsafe {
+        OffsetViewportOrgEx(dc, l.px(x), l.px(y), null_mut());
+    }
+}
+fn place(id: i32, mut r: RECT) -> RECT {
+    let (dx, dy) = extra();
+    let (x, y) = match id {
+        13 | 14 => (dx / 2, 0),
+        90 | 91 => (dx, 0),
+        10 => {
+            r.right += dx;
+            (0, dy)
+        }
+        105..=110 | 130 | 131 | 141 | 142 => (0, dy),
+        127 | 148 => (dx, dy),
+        111..=120 | 125 | 126 | 132 | 143..=147 => (dx, 0),
+        100..=104 | 121..=124 | 129 | 133..=140 => (0, 0),
+        _ => (dx / 2, dy / 2),
     };
-    r.left+=x;r.right+=x;r.top+=y;r.bottom+=y;
+    r.left += x;
+    r.right += x;
+    r.top += y;
+    r.bottom += y;
     r
 }
 pub fn record(child: HWND, id: i32, x: i32, y: i32, width: i32, height: i32) {
@@ -92,8 +104,12 @@ pub fn lparam(b: isize) -> isize {
         x: b as i16 as i32,
         y: (b >> 16) as i16 as i32,
     });
-    let (dx,dy)=if crate::studio::advanced(){(0,0)}else{extra()};
-    ((p.x-dx/2) as u16 as isize) | (((p.y-dy/2) as u16 as isize) << 16)
+    let (dx, dy) = if crate::studio::advanced() {
+        (0, 0)
+    } else {
+        extra()
+    };
+    ((p.x - dx / 2) as u16 as isize) | (((p.y - dy / 2) as u16 as isize) << 16)
 }
 pub fn physical_rect(r: RECT) -> RECT {
     let l = LAYOUT.get();
@@ -134,9 +150,17 @@ pub fn resize(w: HWND) {
         if GetClientRect(w, &mut client) == 0 || client.right < 1 || client.bottom < 1 {
             return;
         }
-        let mut l=Layout::fit(client.right,client.bottom,windows_sys::Win32::UI::HiDpi::GetDpiForWindow(w));
-        EXTRA.set(((l.units(client.right)-1000).max(0),(l.units(client.bottom)-648).max(0)));
-        l.x=0;l.y=0;
+        let mut l = Layout::fit(
+            client.right,
+            client.bottom,
+            windows_sys::Win32::UI::HiDpi::GetDpiForWindow(w),
+        );
+        EXTRA.set((
+            (l.units(client.right) - 1000).max(0),
+            (l.units(client.bottom) - 648).max(0),
+        ));
+        l.x = 0;
+        l.y = 0;
         LAYOUT.set(l);
         let font = CreateFontW(
             -l.px(15),
@@ -156,7 +180,7 @@ pub fn resize(w: HWND) {
         );
         CHILDREN.with_borrow(|v| {
             for &(child, id, r) in v {
-                let r = physical_rect(place(id,r));
+                let r = physical_rect(place(id, r));
                 SetWindowPos(
                     child,
                     null_mut(),
@@ -267,7 +291,7 @@ pub fn min_size(ptr: isize) {
 #[test]
 fn scaled_hit_targets() {
     for (w, h) in [(1000, 648), (2560, 1600), (1920, 1080), (900, 700)] {
-        let l = Layout::fit(w, h,144);
+        let l = Layout::fit(w, h, 144);
         assert!(l.x >= 0 && l.y >= 0);
         for v in [0, 180, 600, 800, 1000] {
             assert!((l.units(l.px(v)) - v).abs() <= 1);
@@ -276,9 +300,9 @@ fn scaled_hit_targets() {
 }
 
 #[test]
-fn controls_do_not_grow_with_maximization(){
- let l=Layout::fit(2544,1480,144);
- assert_eq!(l.px(16),24);
- assert_eq!(l.px(54),81);
- assert_eq!(Layout::fit(1920,1080,96).px(16),16);
+fn controls_do_not_grow_with_maximization() {
+    let l = Layout::fit(2544, 1480, 144);
+    assert_eq!(l.px(16), 24);
+    assert_eq!(l.px(54), 81);
+    assert_eq!(Layout::fit(1920, 1080, 96).px(16), 16);
 }
