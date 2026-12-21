@@ -84,11 +84,15 @@ def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None)
                 cv2.rectangle(halo_keys,(X0+r,Y0),(X1-r,Y1),1,-1); cv2.rectangle(halo_keys,(X0,Y0+r),(X1,Y1-r),1,-1)
                 for cx in (X0+r,X1-r):
                     for cy in (Y0+r,Y1-r): cv2.circle(halo_keys,(cx,cy),r,1,-1)
-    keys_area=cv2.GaussianBlur(halo_keys.astype(np.float32),(0,0),0.8)   # smooth rounded corners
-    light_zone=np.where(lg>0,nearest(zone),255)
+    # Even band of light around every key: a fixed-width ring, softened only
+    # slightly, so it doesn't pool where key corners meet.
+    ring_px=3 if name=="huntsman" else 2
+    k=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*ring_px+1,2*ring_px+1))
+    band=(cv2.dilate(halo_keys,k)-halo_keys).astype(np.float32)
+    band=cv2.GaussianBlur(band,(0,0),0.9)*(0.62 if name=="huntsman" else 0.4)
     near=nearest(zone)
-    edge=np.clip(blur(keys_area,5)-keys_area,0,1)*between
-    glow=np.clip(blur(lg,3)/255*0.5+edge,0,1)
+    light_zone=np.where(lg>0,near,255)
+    glow=np.clip(blur(lg,1.6)/255*0.22+band,0,1)
     a=padded(b[...,3])
     glow_zone=near.copy()
     if outline_leds:

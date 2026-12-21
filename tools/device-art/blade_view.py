@@ -16,7 +16,7 @@ def rr(img,x0,y0,x1,y1,r,col):
     cv2.rectangle(img,(x0+r,y0),(x1-r,y1),col,-1); cv2.rectangle(img,(x0,y0+r),(x1,y1),col,-1)
     for cx in (x0+r,x1-r): cv2.circle(img,(cx,y0+r),r,col,-1,cv2.LINE_AA)
 rr(lid,0,0,DW,LH,26,(30,30,32,255))
-side,top,chin=16,22,34
+side,top,chin=16,22,14
 sx0,sy0,sx1,sy1=side,top,DW-side,LH-chin
 rr(lid,sx0-1,sy0-1,sx1+1,sy1+1,6,(10,10,11,255))
 cv2.rectangle(lid,(sx0*S,sy0*S),(sx1*S,sy1*S),(0,0,0,255),-1)

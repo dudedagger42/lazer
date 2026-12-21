@@ -46,10 +46,24 @@ out=photo[...,:3].copy()
 body=np.zeros((H,W),np.float32); body[:363,:1152]=1
 dial=np.zeros((H,W),np.uint8); cv2.circle(dial,(1134,45),31,1,-1)
 body[dial>0]=0
-# wrist rest: smooth the leather, keep its shape and logo
-wr=out[367:,:].clip(0,255).astype(np.uint8)
-for _ in range(3): wr=cv2.bilateralFilter(wr,9,12,7)
-out[367:,:]=grain(wr.astype(np.float32),1.0)
+# wrist rest: smooth matte black, drawn; the photo only lends its embossed logo
+wr_a=photo[367:,:,3]/255
+wh=wr_a.shape[0]
+yy=np.arange(wh)[:,None].astype(np.float32)
+wrist=np.zeros((wh,W,3),np.float32)+ (24-6*yy/wh)[...,None]            # faint top-to-front falloff
+inner=cv2.erode((wr_a>0.5).astype(np.uint8),np.ones((3,3),np.uint8),iterations=3)
+rim=((wr_a>0.5)&(inner==0)).astype(np.float32)
+wrist+=rim[...,None]*7                                                   # soft rounded edge catching light
+# Embossed logo, from the clean outline traced for the mouse: lit upper-left edge, shadowed lower-right.
+lm=np.array(Image.open("dev/basilisk-logo.png")).astype(np.float32)/255
+ys,xs=np.nonzero(lm>0.3); lm=lm[ys.min():ys.max()+1,xs.min():xs.max()+1]
+lw=74; lm=cv2.resize(lm,(lw,int(lm.shape[0]*lw/lm.shape[1])),interpolation=cv2.INTER_AREA)
+logo=np.zeros((wh,W),np.float32); cy,cx=118,575
+logo[cy-lm.shape[0]//2:cy-lm.shape[0]//2+lm.shape[0],cx-lw//2:cx-lw//2+lw]=lm
+emb=cv2.GaussianBlur(logo,(0,0),0.8)
+relief=np.roll(np.roll(emb,1,0),1,1)-np.roll(np.roll(emb,-1,0),-1,1)
+wrist+=(relief*9-emb*2)[...,None]
+out[367:,:]=grain(wrist,0.5)
 out=out*(1-body[...,None])+hk*body[...,None]
 lg=np.array(Image.open("dev/huntsman-legend.png")).astype(np.float32)/255
 out=out+lg[...,None]*255*legend_unlit*body[...,None]
