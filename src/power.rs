@@ -1,5 +1,5 @@
 use crate::{
-    BG, GREEN, INPUT, MUTED, PANEL, WHITE, block, label,
+    BG, GREEN, INPUT, MUTED, WHITE, block, card, icon, label,
     peripheral::blade::{self, Controller, Snapshot},
     set,
 };
@@ -250,7 +250,7 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
     Ok(())
 }
 pub fn paint(dc: HDC) {
-    block(dc, 0, 54, 1000, 594, BG);
+    block(dc, 0, 55, 1000, 593, BG);
     label(dc, 38, 79, 26, WHITE, "Blade 16");
     label(
         dc,
@@ -258,15 +258,17 @@ pub fn paint(dc: HDC) {
         117,
         14,
         MUTED,
-        "2023   /   RZ09-0483     +     EXPERIMENTAL CONTROLS",
+        "2023   ·   RZ09-0483   ·   Experimental controls",
     );
     label(dc, 596, 94, 16, WHITE, &blade::supply().1);
     for x in [36, 510] {
-        block(dc, x, 159, 454, 409, PANEL);
+        card(dc, x, 159, 454, 409);
     }
     STATE.with_borrow(|s| {
+        icon(dc, 60, 186, 19, GREEN, "\u{e9d9}");
+        icon(dc, 534, 186, 19, GREEN, "\u{e83f}");
         let snap = s.snapshot.as_ref();
-        label(dc, 60, 181, 19, GREEN, "COOLING");
+        label(dc, 90, 181, 19, WHITE, "Cooling");
         for i in 0..2 {
             let x = 60 + i as i32 * 208;
             label(
@@ -313,7 +315,7 @@ pub fn paint(dc: HDC) {
             368,
             14,
             WHITE,
-            "Both fans   /   Boost requests 5000 RPM on AC power",
+            "Boost requests 5,000 RPM for both fans on AC power.",
         );
         let info = if let Some(end) = s.expires {
             let n = end.saturating_duration_since(Instant::now()).as_secs();
@@ -322,7 +324,7 @@ pub fn paint(dc: HDC) {
             "Auto restores firmware control.".into()
         };
         label(dc, 60, 499, 14, MUTED, &info);
-        label(dc, 534, 181, 19, GREEN, "BATTERY");
+        label(dc, 564, 181, 19, WHITE, "Battery");
         label(dc, 534, 230, 13, MUTED, "ACTIVE CHARGE LIMIT");
         let limit = snap.map_or("--".into(), |r| {
             if r.cap == 100 {
@@ -354,4 +356,5 @@ pub fn paint(dc: HDC) {
         );
     });
     block(dc, 0, 598, 1000, 1, INPUT);
+    icon(dc, 18, 617, 16, MUTED, "\u{e946}");
 }

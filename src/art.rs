@@ -140,7 +140,11 @@ pub fn mouse(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
             for offset in [0, 4, 1360, 1364] {
                 let p = &row[col * 8 + offset..];
                 for k in 0..3 {
-                    rgb[k] += if p[3] == 0 { 0x24 } else { p[k] as u32 };
+                    rgb[k] += if p[3] == 0 {
+                        crate::PANEL.to_le_bytes()[k] as u32
+                    } else {
+                        p[k] as u32
+                    };
                 }
             }
             dib.push(((rgb[0] / 4) << 16) | ((rgb[1] / 4) << 8) | (rgb[2] / 4));
