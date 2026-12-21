@@ -234,29 +234,32 @@ fn compose(p: &Picture, colors: &[u32], bg: u32) -> Vec<u8> {
     // smooth it, and interpolate.
     const STEP: usize = 6;
     let (gw, gh) = (p.w / STEP + 2, p.h / STEP + 2);
-    let mut grid = vec![[0f32; 3]; gw * gh];
+    // Each grid point holds colour and weight; points with no LED (inside a
+    // device) have weight 0 and are left out of the blend, so the glow
+    // doesn't dim in grid-sized steps along the outline.
+    let mut grid = vec![[0f32; 4]; gw * gh];
     for gy in 0..gh {
         for gx in 0..gw {
             let (x, y) = ((gx * STEP).min(p.w - 1), (gy * STEP).min(p.h - 1));
-            grid[gy * gw + gx] = led(p.light[y * p.w + x][3]).unwrap_or([0.; 3]);
+            if let Some([r, g, b]) = led(p.light[y * p.w + x][3]) {
+                grid[gy * gw + gx] = [r, g, b, 1.];
+            }
         }
     }
     let mut smooth = grid.clone();
     for gy in 0..gh {
         for gx in 0..gw {
-            let mut s = [0f32; 3];
-            let mut n = 0.;
+            let mut s = [0f32; 4];
             for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let (x, y) = (gx as i32 + dx, gy as i32 + dy);
                 if x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh {
                     let c = grid[y as usize * gw + x as usize];
-                    for k in 0..3 {
-                        s[k] += c[k];
+                    for (v, c) in s.iter_mut().zip(c) {
+                        *v += c;
                     }
-                    n += 1.;
                 }
             }
-            smooth[gy * gw + gx] = s.map(|v| v / n);
+            smooth[gy * gw + gx] = s;
         }
     }
     let bg = rgb(bg);
@@ -290,10 +293,16 @@ fn compose(p: &Picture, colors: &[u32], bg: u32) -> Vec<u8> {
                     .min(y.min(p.h - 1 - y) as f32 / (p.h as f32 * 0.06))
                     .min(1.);
                 let t = gs as f32 / 255. * 0.8 * edge * edge;
-                for (k, v) in c.iter_mut().enumerate() {
+                let mut mix = [0f32; 4];
+                for (k, m) in mix.iter_mut().enumerate() {
                     let top = g(x0, y0)[k] * (1. - tx) + g(x0 + 1, y0)[k] * tx;
                     let bot = g(x0, y0 + 1)[k] * (1. - tx) + g(x0 + 1, y0 + 1)[k] * tx;
-                    *v += (top * (1. - ty) + bot * ty) * t;
+                    *m = top * (1. - ty) + bot * ty;
+                }
+                if mix[3] > 1e-3 {
+                    for (v, m) in c.iter_mut().zip(mix) {
+                        *v += m / mix[3] * t;
+                    }
                 }
             }
             let o = i * 4;
