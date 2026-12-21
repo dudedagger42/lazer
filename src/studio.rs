@@ -173,7 +173,13 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
             SetTimer(w, TIMER, 50, None);
         }
     }
+    // Batch the show/hide of ~150 children into one repaint, so the page
+    // appears at once instead of control by control.
+    let batch = unsafe { IsWindowVisible(w) != 0 };
     unsafe {
+        if batch {
+            SendMessageW(w, WM_SETREDRAW, 0, 0);
+        }
         for id in 1..=148 {
             if matches!(id, 10 | 13 | 14 | 40 | 41..=89) {
                 continue;
@@ -192,6 +198,16 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
                 _ => !devices && !advanced && !power::visible(),
             };
             ShowWindow(child, if visible { SW_SHOWNA } else { SW_HIDE });
+        }
+        if batch {
+            SendMessageW(w, WM_SETREDRAW, 1, 0);
+            RedrawWindow(
+                w,
+                null(),
+                null_mut(),
+                RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
+            return;
         }
     }
     redraw(w);

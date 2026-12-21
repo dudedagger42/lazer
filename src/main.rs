@@ -1172,6 +1172,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 DeleteDC(mem);
                 return 1;
             }
+            // Owner-drawn buttons erase with this brush before WM_DRAWITEM.
+            // The default is the light system button face, which flashed
+            // white boxes whenever a page switch showed its buttons. Every
+            // owner-drawn button fills its whole rectangle itself, so erase
+            // nothing here.
+            WM_CTLCOLORBTN => return GetStockObject(NULL_BRUSH) as isize,
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
                 let dc = a as HDC;
                 SetTextColor(dc, WHITE);
