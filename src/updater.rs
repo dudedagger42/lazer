@@ -34,6 +34,22 @@ enum Outcome {
 }
 static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
 
+/// Set while the startup check runs: only a newer version is reported.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// At startup: looks for a newer release in the background. Says nothing
+/// unless one exists, and never installs by itself.
+pub fn check_on_start(w: HWND) {
+    if std::env::var_os("LAZER_NO_UPDATE_CHECK").is_some() {
+        return;
+    }
+    let mut state = STATE.lock().unwrap();
+    if matches!(*state, State::Idle) {
+        *state = State::Busy;
+        QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
+        let hwnd = w as usize;
+        std::thread::spawn(move || finish(hwnd, check()));
+    }
+}
 /// The Updates button. Returns the status line to show now.
 pub fn click(w: HWND) -> &'static str {
     let mut state = STATE.lock().unwrap();
@@ -62,7 +78,21 @@ pub fn done(w: HWND, button: i32) {
         return;
     };
     let mut state = STATE.lock().unwrap();
+    let quiet = QUIET.swap(false, std::sync::atomic::Ordering::Relaxed);
     match outcome {
+        Outcome::UpToDate(_) | Outcome::Failed(_) if quiet => *state = State::Idle,
+        Outcome::Available(r) if quiet => {
+            crate::set(
+                w,
+                10,
+                &format!(
+                    "Lazer {} is available. Open Settings (gear) and click Install update.",
+                    r.version
+                ),
+            );
+            crate::set(w, button, "Install update");
+            *state = State::Available(r);
+        }
         Outcome::UpToDate(v) => {
             *state = State::Idle;
             crate::set(w, 10, &format!("Lazer {v} is up to date."));

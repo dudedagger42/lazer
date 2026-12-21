@@ -578,8 +578,6 @@ fn paint(w: HWND) {
         block(dc, 0, 54, width, 1, LINE);
         art::logo(dc, 25, 17);
         label(dc, 71, 11, 22, WHITE, "Lazer");
-        icon(dc, 866 + dx, 20, 14, MUTED, "\u{e72e}");
-        label(dc, 888 + dx, 17, 14, MUTED, "Local only");
         block(dc, 0, 598 + dy, width, 50, BG);
         block(dc, 0, 598 + dy, width, 1, LINE);
         icon(dc, 18, 617 + dy, 16, MUTED, "\u{e946}");
@@ -1395,6 +1393,7 @@ fn main() {
         }
         window::resize(w);
         settings::init(w);
+        updater::check_on_start(w);
         studio::restore();
         keep_lit::init(w);
         set_mode(w, true);

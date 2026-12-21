@@ -932,7 +932,19 @@ fn other_card(dc: HDC, r: RECT, name: &str, id: &str) {
     icon(dc, 14 + pw / 2 - 40, r.bottom / 2 - 40, 80, MUTED, glyph);
     let tx = 14 + pw + 18 - 204;
     window::offset(dc, tx, my);
-    label(dc, 204, 55, 23, WHITE, name.trim_start_matches("Razer "));
+    let name = name.trim_start_matches("Razer ");
+    // Long product names wrap onto two lines instead of being cut off.
+    if name.chars().count() > 18 {
+        let mid = name.len() / 2;
+        let cut = name[..mid]
+            .rfind(' ')
+            .or_else(|| name[mid..].find(' ').map(|i| i + mid))
+            .unwrap_or(mid);
+        label(dc, 204, 30, 20, WHITE, name[..cut].trim());
+        label(dc, 204, 56, 20, WHITE, name[cut..].trim());
+    } else {
+        label(dc, 204, 55, 23, WHITE, name);
+    }
     label(
         dc,
         204,

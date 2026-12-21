@@ -556,8 +556,8 @@ pub fn paint(dc: HDC) {
             370,
             "Updates",
             [
-                "Checks GitHub and installs only on click.",
-                "Lazer never goes online by itself.",
+                "Checks GitHub when Lazer starts.",
+                "Updates install only when you click.",
             ],
         ),
     ] {
