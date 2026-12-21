@@ -156,6 +156,12 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             return select(w, index as usize);
         }
         34 => return select(w, 4),
+        37 if target().pid == 0 && solid() => {
+            set_mode(w, false);
+            set(w, 5, "100");
+            set(w, 6, "#FF0000");
+            return command(w, 30);
+        }
         35 | 36 => {
             set_solid(id == 35);
             tab(w, true);
@@ -366,15 +372,25 @@ fn tab(w: HWND, light: bool) {
         );
         for id in [
             4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            32, 33, 35, 36,
+            32, 33, 35, 36, 37,
         ] {
             let visible = match id {
+                37 => light && target().pid == 0 && solid(),
                 35 | 36 => light && matches!(target().pid, 0 | 0x029f),
                 28 | 29 | 31 => light && !solid(),
                 _ => matches!(id, 5 | 6 | 20..=25 | 30 | 32 | 33) == light,
             };
             ShowWindow(GetDlgItem(w, id), if visible { SW_SHOWNA } else { SW_HIDE });
         }
+        set(
+            w,
+            30,
+            if target().pid == 0 {
+                "Apply to all"
+            } else {
+                "Apply lighting"
+            },
+        );
         RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
 }
@@ -462,7 +478,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.1");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.2");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, target().name);
@@ -736,7 +752,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=36) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=37) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -839,6 +855,7 @@ fn main() {
             (28, 524, 226, 130, 30, "#66ED62"),
             (29, 668, 226, 130, 30, "#66ED62"),
             (31, 661, 364, 116, 38, "Copy to all"),
+            (37, 661, 364, 116, 38, "Test red"),
             (30, 789, 364, 153, 38, "Apply lighting"),
             (6, 812, 226, 130, 30, "#66ED62"),
             (11, 687, 389, 116, 38, "Read DPI"),

@@ -106,18 +106,23 @@ fn identify(d: &HidDevice, tx: u8) -> Result<(), String> {
 }
 // Use the keyboard's static effect for solid colors. Storage 0 requests
 // a volatile change only. Do not persist settings or alter idle timers.
-fn blade_static(color: u32) -> Packet {
+fn native_static(pid: u16, color: u32) -> Packet {
     let [r, g, b, _] = color.to_le_bytes();
-    packet(transaction(0x029f), 15, 2, &[0, 5, 1, 0, 0, 1, r, g, b])
+    let tx = transaction(pid);
+    match pid {
+        0x0c00 => packet(tx, 3, 10, &[6, r, g, b]),
+        0x0226 | 0x029f => packet(tx, 15, 2, &[0, 5, 1, 0, 0, 1, r, g, b]),
+        _ => unreachable!(),
+    }
 }
 fn is_static(pid: u16, colors: [u32; 3]) -> bool {
-    pid == 0x029f && colors == [colors[0]; 3]
+    matches!(pid, 0x0226 | 0x029f | 0x0c00) && colors == [colors[0]; 3]
 }
-fn static_reply(reply: &Packet) -> Option<Result<(), String>> {
+fn lighting_reply(sent: &Packet, reply: &Packet) -> Option<Result<(), String>> {
     if reply[0] != 0
-        || reply[2] != transaction(0x029f)
+        || reply[2] != sent[2]
         || reply[3..6] != [0; 3]
-        || reply[7..9] != [15, 2]
+        || reply[7..9] != sent[7..9]
         || reply[89] != crc(reply)
     {
         return None;
@@ -125,27 +130,44 @@ fn static_reply(reply: &Packet) -> Option<Result<(), String>> {
     match reply[1] {
         0 | 1 => None,
         2 => Some(Ok(())),
-        n => Some(Err(format!("Static effect rejected (status {n})"))),
+        n => Some(Err(format!(
+            "Rejected {:02x}/{:02x} (status {n})",
+            sent[7], sent[8]
+        ))),
     }
 }
-fn check_static(d: &HidDevice) -> Result<(), String> {
-    for _ in 0..6 {
-        sleep(Duration::from_millis(20));
-        let mut reply = [0; 91];
-        if d.get_feature_report(&mut reply)
-            .map_err(|e| e.to_string())?
-            == 91
-            && let Some(result) = static_reply(&reply)
-        {
-            return result;
+// Some firmware never acknowledges frame uploads. Still send the activation
+// after a missing reply, but distinguish missing replies from success.
+pub(crate) fn upload(d: &HidDevice, packets: &[Packet]) -> Result<&'static str, String> {
+    let mut confirmed = true;
+    for (i, p) in packets.iter().enumerate() {
+        d.send_feature_report(p).map_err(|e| e.to_string())?;
+        let mut matched = false;
+        for _ in 0..3 {
+            sleep(Duration::from_millis(if p[2] == 0x1f { 15 } else { 8 }));
+            let mut r = [0; 91];
+            let Ok(91) = d.get_feature_report(&mut r) else {
+                break;
+            };
+            if let Some(result) = lighting_reply(p, &r) {
+                #[cfg(test)]
+                println!("step {i} {:02x}/{:02x} status {}", p[7], p[8], r[1]);
+                result.map_err(|e| format!("{e} at step {}", i + 1))?;
+                matched = true;
+                break;
+            }
         }
+        confirmed &= matched;
     }
-    Err("Static effect unconfirmed".into())
+    Ok(if confirmed { "accepted" } else { "unconfirmed" })
 }
 fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     if is_static(pid, colors) {
-        return vec![blade_static(colors[0])];
+        return vec![native_static(pid, colors[0])];
     }
+    frames(pid, colors)
+}
+fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     let tx = transaction(pid);
     let mut result = Vec::new();
     if pid == 0x0c00 {
@@ -181,29 +203,36 @@ fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     }
     result
 }
-fn send(pid: u16, colors: [u32; 3]) -> Result<(), String> {
+fn send(pid: u16, colors: [u32; 3]) -> Result<&'static str, String> {
     if pid == 0x00ab {
         return crate::basilisk::Basilisk::open()?.lighting(colors);
     }
     let d = open(pid)?;
     identify(&d, transaction(pid))?;
-    for p in reports(pid, colors) {
-        d.send_feature_report(&p).map_err(|e| e.to_string())?;
-        if is_static(pid, colors) {
-            return check_static(&d);
+    match upload(&d, &reports(pid, colors)) {
+        Err(e) if is_static(pid, colors) && e.starts_with("Rejected") => {
+            // Use the custom format only on explicit refusal, never on timeout.
+            match upload(&d, &frames(pid, colors))? {
+                "accepted" => Ok("frame accepted"),
+                _ => Ok("unconfirmed"),
+            }
         }
-        sleep(Duration::from_millis(4));
+        other => other,
     }
-    Ok(())
+}
+fn rgb_label(colors: [u32; 3]) -> String {
+    if colors != [colors[0]; 3] {
+        return "Zones".into();
+    }
+    let [r, g, b, _] = colors[0].to_le_bytes();
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
 pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
+    let label = rgb_label(colors);
     if t.pid != 0 {
-        send(t.pid, colors).map_err(|e| format!("{}: {e}", t.name))?;
-        if is_static(t.pid, colors) {
-            return Ok("Blade accepted static lighting. Check that it stays on.".into());
-        }
+        let status = send(t.pid, colors).map_err(|e| format!("{}: {e}", t.name))?;
         return Ok(format!(
-            "Lighting sent to {}. Check the colors on the device.",
+            "{}   {label}   /   {status}. Check visible lighting.",
             t.name
         ));
     }
@@ -217,15 +246,21 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
             "offline"
         } else {
             match send(device.pid, colors) {
-                Ok(()) if is_static(device.pid, colors) => "static accepted",
-                Ok(()) => "sent",
-                Err(_) if is_static(device.pid, colors) => "static failed or unconfirmed",
-                Err(_) => "failed",
+                Ok(status) => status,
+                Err(e) => {
+                    #[cfg(test)]
+                    println!("{} {e}", device.name);
+                    if e.starts_with("Rejected") {
+                        "rejected"
+                    } else {
+                        "failed"
+                    }
+                }
             }
         };
         summary.push(format!("{}: {status}", device.name));
     }
-    Ok(summary.join("   /   "))
+    Ok(format!("{label}   |   {}", summary.join("  /  ")))
 }
 
 #[test]
@@ -293,22 +328,50 @@ fn blade_solid_color_uses_volatile_effect() {
     assert_eq!(p[6..18], [9, 15, 2, 0, 5, 1, 0, 0, 1, 0x12, 0x34, 0x56]);
     assert_eq!(p[89], crc(&p));
     p[1] = 1;
-    assert!(static_reply(&p).is_none());
+    assert!(lighting_reply(&frames[0], &p).is_none());
     p[1] = 2;
-    assert_eq!(static_reply(&p), Some(Ok(())));
+    assert_eq!(lighting_reply(&frames[0], &p), Some(Ok(())));
     p[1] = 3;
-    assert!(static_reply(&p).unwrap().is_err());
+    assert!(lighting_reply(&frames[0], &p).unwrap().is_err());
     p[89] ^= 1;
-    assert!(static_reply(&p).is_none());
+    assert!(lighting_reply(&frames[0], &p).is_none());
 }
 #[test]
 fn solid_rgb_repeated_in_every_strip_and_key() {
     for (pid, rows, offset, count) in [(0x0226, 9, 14, 22), (0x0c00, 1, 11, 15)] {
-        for p in reports(pid, [0x563412; 3]).iter().take(rows) {
+        for p in frames(pid, [0x563412; 3]).iter().take(rows) {
             assert_eq!(
                 p[offset..offset + count * 3],
                 [0x12, 0x34, 0x56].repeat(count)
             );
+        }
+    }
+}
+
+#[test]
+fn rejects_unrelated_reply() {
+    let p = native_static(0x029f, 255);
+    let mut reply = packet(0x1f, 0x0f, 3, &[0; 3]);
+    reply[1] = 2;
+    assert!(lighting_reply(&p, &reply).is_none());
+    assert_eq!(rgb_label([255; 3]), "#FF0000");
+}
+
+#[test]
+fn primary_colors_use_native_rgb_order() {
+    for c in [0xff, 0xff00, 0xff0000, 0x123456] {
+        for pid in [0x0226, 0x029f, 0x0c00] {
+            let commands = reports(pid, [c; 3]);
+            assert_eq!(commands.len(), 1);
+            let p = commands[0];
+            let end = 9 + p[6] as usize;
+            assert_eq!(&p[end - 3..end], &c.to_le_bytes()[..3]);
+            assert_eq!(p[89], crc(&p));
+            if pid == 0x0c00 {
+                assert_eq!(&p[6..10], &[4, 3, 10, 6])
+            } else {
+                assert_eq!(&p[6..15], &[9, 15, 2, 0, 5, 1, 0, 0, 1])
+            }
         }
     }
 }

@@ -126,18 +126,9 @@ impl Basilisk {
             .map(Self)
             .map_err(|e| format!("Cannot open Basilisk: {e}"))
     }
-    pub fn lighting(&self, colors: [u32; 3]) -> Result<(), String> {
-        // Verify this receiver is awake before sending either write-only command.
+    pub fn lighting(&self, colors: [u32; 3]) -> Result<&'static str, String> {
         self.read()?;
-        for (i, report) in lighting_reports(colors).iter().enumerate() {
-            if i == 1 {
-                sleep(Duration::from_millis(15));
-            }
-            self.0
-                .send_feature_report(report)
-                .map_err(|e| format!("Lighting step {} failed: {e}", i + 1))?;
-        }
-        Ok(())
+        crate::peripheral::upload(&self.0, &lighting_reports(colors))
     }
     pub fn read(&self) -> Result<(u16, u16), String> {
         decode(&exchange(&self.0, None)?)

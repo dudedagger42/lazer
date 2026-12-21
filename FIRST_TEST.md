@@ -1,4 +1,4 @@
-# First test: 0.5.1 preview (Windows)
+# First test: 0.5.2 preview (Windows)
 
 DPI read and apply were exercised by the user on the previous release. This checklist covers the updated interface and confirms that apply still verifies its result.
 
@@ -22,4 +22,4 @@ DPI read and apply were exercised by the user on the previous release. This chec
 
 ## One color and Blade timeout
 
-Select All supported, One color, Exact, 100% and #FF0000. Apply lighting once. Check each device and note the Blade status. Wait 30 seconds without typing. If the laptop lighting turns off, check whether pressing a key wakes it. Repeat with #00FF00 and #0000FF to distinguish swapped channels from brightness differences.
+Select All supported, One color and click Test red. This changes the current draft and sends pure red immediately. Record the full status line and the visible color of each device. Check each device and note the Blade status. Wait 30 seconds without typing. If the laptop lighting turns off, check whether pressing a key wakes it. Repeat with #00FF00 and #0000FF to distinguish swapped channels from brightness differences.
