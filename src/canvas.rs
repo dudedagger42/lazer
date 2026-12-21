@@ -44,10 +44,8 @@ fn shapes(mut part: impl FnMut(Box2, i32, u32), mut led: impl FnMut(usize, Box2,
     const BLACK: u32 = 0x111110;
     const EDGE: u32 = 0x515151;
     // Blade lid, hinge, palm rest and trackpad.
+    // The tapered lid edge below this strip is a polygon drawn by paint().
     part([5, 170, 196, 4], 1, BLACK);
-    for j in 0..10 {
-        part([5 + j * 2, 174 + j, 196 - j * 4, 1], 0, BLACK);
-    }
     part([25, 183, 156, 106], 2, EDGE);
     part([25, 184, 156, 105], 2, BLACK);
     part([56, 182, 94, 2], 0, 0x303031);
@@ -288,6 +286,28 @@ pub fn paint(dc: HDC, colors: &[u32], selected: &[bool], zoom: i32, pan: Pan) {
             block(dc, x, y, w, h, c);
         }
     };
+    // Tapered lid edge as one smooth polygon instead of stepped strips.
+    {
+        let corner = |u: i32, v: i32| {
+            let [x, y, _, _] = screen([u, v, 0, 0], zoom, pan);
+            windows_sys::Win32::Foundation::POINT { x, y }
+        };
+        let lid = [
+            corner(5, 174),
+            corner(201, 174),
+            corner(181, 184),
+            corner(25, 184),
+        ];
+        unsafe {
+            let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+            let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+            let prev = SetDCBrushColor(dc, 0x111110);
+            Polygon(dc, lid.as_ptr(), 4);
+            SetDCBrushColor(dc, prev);
+            SelectObject(dc, brush);
+            SelectObject(dc, pen);
+        }
+    }
     shapes(
         |b, r, c| draw(screen(b, zoom, pan), r * zoom / 100, c),
         |id, b, text| {
