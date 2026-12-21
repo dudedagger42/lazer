@@ -396,7 +396,7 @@ impl<T: Transport> Controller<T> {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
     #[derive(Default)]
@@ -408,6 +408,8 @@ mod tests {
         writes: Cell<usize>,
         profile: Cell<Option<u8>>,
         levels: Cell<[u8; 2]>,
+        /// Every report sent, in order.
+        log: std::cell::RefCell<Vec<Packet>>,
     }
     impl Fake {
         fn profile(&self) -> u8 {
@@ -418,6 +420,7 @@ mod tests {
         fn exchange(&self, p: Packet) -> Result<Packet> {
             assert_eq!(p[89], crc(&p));
             assert_eq!(p[2], TX);
+            self.log.borrow_mut().push(p);
             let mut reply = p;
             if p[8] < 128 {
                 self.writes.set(self.writes.get() + 1);
@@ -556,6 +559,185 @@ mod tests {
     fn live_snapshot() {
         let ec = Controller::connect().unwrap();
         println!("{:?} {:?}", supply(), ec.snapshot().unwrap());
+    }
+    /// A report as hex: everything up to the end of its arguments, then the CRC.
+    /// The rest of the 91 bytes must be zero.
+    pub(crate) fn hex(p: &Packet) -> String {
+        let n = 9 + p[6] as usize;
+        assert!(
+            p[n..89].iter().all(|&b| b == 0) && p[90] == 0,
+            "stray bytes"
+        );
+        let head: Vec<String> = p[..n].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{} | {:02x}", head.join(" "), p[89])
+    }
+    /// Expected reports below were computed outside Lazer from the Razer
+    /// report layout (report ID, status, transaction, 3 bytes remaining and
+    /// protocol, size, class, command, arguments, XOR CRC of bytes 3..88).
+    fn writes(f: &Fake) -> Vec<String> {
+        f.log
+            .borrow()
+            .iter()
+            .filter(|p| p[8] < 0x80)
+            .map(hex)
+            .collect()
+    }
+    const READS: [&str; 12] = [
+        "00 00 1f 00 00 00 04 0d 82 00 01 00 00 | 8a",
+        "00 00 1f 00 00 00 04 0d 82 00 02 00 00 | 89",
+        "00 00 1f 00 00 00 03 0d 87 00 01 00 | 88",
+        "00 00 1f 00 00 00 03 0d 87 00 02 00 | 8b",
+        "00 00 1f 00 00 00 01 07 92 00 | 94",
+        "00 00 1f 00 00 00 01 07 8f 00 | 89",
+        "00 00 1f 00 00 00 04 0d 81 00 01 00 00 | 89",
+        "00 00 1f 00 00 00 04 0d 81 00 02 00 00 | 8a",
+        "00 00 1f 00 00 00 04 0d 88 00 01 00 00 | 80",
+        "00 00 1f 00 00 00 04 0d 88 00 02 00 00 | 83",
+        "00 00 1f 00 00 00 03 0d 07 01 01 03 | 0a",
+        "00 00 1f 00 00 00 03 0d 07 01 02 02 | 08",
+    ];
+    fn reads_are_known(f: &Fake) {
+        for p in f.log.borrow().iter().filter(|p| p[8] >= 0x80) {
+            assert!(READS.contains(&hex(p).as_str()), "unknown read {}", hex(p));
+        }
+    }
+    #[test]
+    fn golden_profile_writes() {
+        let ec = Controller(Fake::default());
+        ec.set_profile(SILENT).unwrap();
+        assert_eq!(
+            writes(&ec.0),
+            [
+                "00 00 1f 00 00 00 04 0d 02 01 01 05 00 | 0e",
+                "00 00 1f 00 00 00 04 0d 02 01 02 05 00 | 0d",
+            ]
+        );
+        ec.0.log.borrow_mut().clear();
+        ec.set_profile(BALANCED).unwrap();
+        assert_eq!(
+            writes(&ec.0),
+            [
+                "00 00 1f 00 00 00 04 0d 02 01 01 00 00 | 0b",
+                "00 00 1f 00 00 00 04 0d 02 01 02 00 00 | 08",
+            ]
+        );
+        reads_are_known(&ec.0);
+        // Boost's builders (set_profile(CUSTOM) itself needs AC power).
+        assert_eq!(
+            hex(&profile_write(1, CUSTOM)),
+            "00 00 1f 00 00 00 04 0d 02 01 01 04 00 | 0f"
+        );
+        assert_eq!(
+            hex(&profile_write(2, CUSTOM)),
+            "00 00 1f 00 00 00 04 0d 02 01 02 04 00 | 0c"
+        );
+        assert_eq!(hex(&packet(TX, 13, 7, &[1, CPU, CPU_BOOST])), READS[10]);
+        assert_eq!(hex(&packet(TX, 13, 7, &[1, GPU, GPU_HIGH])), READS[11]);
+    }
+    #[test]
+    fn golden_fan_and_power_writes() {
+        let ec = Controller(Fake::default());
+        ec.start(
+            [Mode {
+                profile: 4,
+                manual: false,
+            }; 2],
+        )
+        .unwrap();
+        assert_eq!(
+            writes(&ec.0),
+            [
+                "00 00 1f 00 00 00 04 0d 02 00 01 04 01 | 0f",
+                "00 00 1f 00 00 00 03 0d 01 01 01 32 | 3d",
+                "00 00 1f 00 00 00 04 0d 02 00 02 04 01 | 0c",
+                "00 00 1f 00 00 00 03 0d 01 01 02 32 | 3e",
+            ]
+        );
+        ec.0.log.borrow_mut().clear();
+        ec.auto().unwrap();
+        assert_eq!(
+            writes(&ec.0),
+            [
+                "00 00 1f 00 00 00 04 0d 02 00 01 04 00 | 0e",
+                "00 00 1f 00 00 00 04 0d 02 00 02 04 00 | 0d",
+            ]
+        );
+        ec.0.log.borrow_mut().clear();
+        ec.set_cap(80).unwrap();
+        ec.set_cap(100).unwrap();
+        ec.0.pmc.set(0x10);
+        ec.write_max(0x10, true, || {}).unwrap();
+        assert_eq!(
+            writes(&ec.0),
+            [
+                "00 00 1f 00 00 00 01 07 12 d0 | c4",
+                "00 00 1f 00 00 00 01 07 12 50 | 44",
+                "00 00 1f 00 00 00 01 07 0f 12 | 1b",
+            ]
+        );
+        reads_are_known(&ec.0);
+        let m = Mode {
+            profile: 0,
+            manual: false,
+        };
+        assert_eq!(
+            hex(&fan_mode(2, m)),
+            "00 00 1f 00 00 00 04 0d 02 00 02 00 00 | 09"
+        );
+    }
+    /// Replies with fixed bytes at [11] and [12], one reply per exchange.
+    struct Canned(std::cell::RefCell<Vec<[u8; 2]>>);
+    impl Transport for Canned {
+        fn exchange(&self, p: Packet) -> Result<Packet> {
+            let mut r = p;
+            let [a, b] = self.0.borrow_mut().remove(0);
+            r[11] = a;
+            r[12] = b;
+            Ok(r)
+        }
+    }
+    fn canned(v: &[[u8; 2]]) -> Controller<Canned> {
+        Controller(Canned(std::cell::RefCell::new(v.to_vec())))
+    }
+    #[test]
+    fn mode_and_rpm_parsers() {
+        assert_eq!(
+            canned(&[[5, 0]]).mode(1).unwrap(),
+            Mode {
+                profile: 5,
+                manual: false
+            }
+        );
+        assert_eq!(
+            canned(&[[4, 1]]).mode(2).unwrap(),
+            Mode {
+                profile: 4,
+                manual: true
+            }
+        );
+        assert!(canned(&[[4, 2]]).mode(1).is_err(), "unknown manual flag");
+        assert!(canned(&[[6, 0]]).mode(1).is_err(), "unknown profile");
+        // Two close readings in a row; the larger one counts.
+        assert_eq!(canned(&[[32, 0], [33, 0]]).rpm(1).unwrap(), 3300);
+        assert_eq!(canned(&[[0, 0], [0, 0]]).rpm(1).unwrap(), 0);
+        // Out of range, or never settling, is an error.
+        assert!(
+            canned(&[[90, 0], [91, 0], [92, 0], [93, 0]])
+                .rpm(1)
+                .is_err()
+        );
+        assert!(
+            canned(&[[10, 0], [30, 0], [10, 0], [30, 0]])
+                .rpm(1)
+                .is_err()
+        );
+        assert!(canned(&[[0, 0], [2, 0], [0, 0], [2, 0]]).rpm(1).is_err());
+        // Charge limit byte: bit 7 on means a limit, else off (100).
+        assert_eq!(decode_limit(0xd0), Ok(80));
+        assert_eq!(decode_limit(0x50), Ok(100));
+        assert!(decode_limit(0x80 | 20).is_err());
+        assert_eq!(encode_limit(100, 0xd0), Ok(0x50));
+        assert!(encode_limit(42, 0).is_err());
     }
 }
 

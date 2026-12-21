@@ -159,6 +159,45 @@ pub fn validate(dpi: u16) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    fn hex(p: &Report) -> String {
+        let n = 9 + p[6] as usize;
+        assert!(p[n..89].iter().all(|&b| b == 0) && p[90] == 0);
+        let head: Vec<String> = p[..n].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{} | {:02x}", head.join(" "), p[89])
+    }
+    #[test]
+    fn golden_dpi_reports() {
+        // Expected bytes computed outside Lazer from the Razer report layout.
+        assert_eq!(
+            hex(&request(None)),
+            "00 00 1f 00 00 00 07 04 85 00 00 00 00 00 00 00 | 86"
+        );
+        assert_eq!(
+            hex(&request(Some(1600))),
+            "00 00 1f 00 00 00 07 04 05 00 06 40 06 40 00 00 | 06"
+        );
+    }
+    #[test]
+    fn dpi_reply_parser() {
+        let mut r = request(Some(800));
+        r[1] = 2;
+        r[89] = checksum(&r);
+        assert!(matches_reply(&r, 4, 5));
+        assert_eq!(decode(&r), Ok((800, 800)));
+        assert!(!matches_reply(&r, 4, 0x85), "a reply to another command");
+        let mut x = r;
+        x[10] = 0;
+        x[11] = 50;
+        x[89] = checksum(&x);
+        assert!(decode(&x).is_err(), "DPI below 100");
+        x[89] ^= 1;
+        assert!(!matches_reply(&x, 4, 5), "bad checksum");
+        x = r;
+        x[2] = 0x3f;
+        x[89] = checksum(&x);
+        assert!(!matches_reply(&x, 4, 5), "another transaction id");
+    }
+
     use super::*;
     #[test]
     fn volatile_frames() {

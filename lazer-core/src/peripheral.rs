@@ -690,3 +690,52 @@ fn blade_state() {
 }
 
 pub mod blade;
+#[test]
+fn golden_static_and_identify_reports() {
+    // Expected bytes computed outside Lazer from the Razer report layout.
+    use blade::tests::hex;
+    assert_eq!(
+        hex(&native_static(0x0c00, 0x0000ff)),
+        "00 00 3f 00 00 00 04 03 0a 06 ff 00 00 | f4"
+    );
+    assert_eq!(
+        hex(&native_static(0x0226, 0xff0000)),
+        "00 00 ff 00 00 00 09 0f 02 00 05 01 00 00 01 00 00 ff | fe"
+    );
+    assert_eq!(
+        hex(&packet(0x1f, 0, 0x81, &[0; 3])),
+        "00 00 1f 00 00 00 03 00 81 00 00 00 | 82"
+    );
+}
+#[test]
+fn reply_parser() {
+    let sent = native_static(0x0c00, 0x00ff00);
+    let reply = |status: u8, edit: &dyn Fn(&mut Packet)| {
+        let mut r = sent;
+        r[1] = status;
+        edit(&mut r);
+        r[89] = crc(&r);
+        r
+    };
+    let none = |_: &mut Packet| {};
+    assert_eq!(lighting_reply(&sent, &reply(2, &none)), Some(Ok(())));
+    assert!(matches!(
+        lighting_reply(&sent, &reply(3, &none)),
+        Some(Err(_))
+    ));
+    assert!(matches!(
+        lighting_reply(&sent, &reply(5, &none)),
+        Some(Err(_))
+    ));
+    // Busy (1) or not yet processed (0): keep waiting.
+    assert_eq!(lighting_reply(&sent, &reply(1, &none)), None);
+    assert_eq!(lighting_reply(&sent, &reply(0, &none)), None);
+    // Someone else's reply: another transaction, command or class.
+    assert_eq!(lighting_reply(&sent, &reply(2, &|r| r[2] = 0x1f)), None);
+    assert_eq!(lighting_reply(&sent, &reply(2, &|r| r[8] = 0x0b)), None);
+    assert_eq!(lighting_reply(&sent, &reply(2, &|r| r[3] = 1)), None);
+    // Corrupt CRC.
+    let mut bad = reply(2, &none);
+    bad[89] ^= 1;
+    assert_eq!(lighting_reply(&sent, &bad), None);
+}
