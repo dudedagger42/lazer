@@ -14,6 +14,8 @@ pub struct Profile {
     pub wheel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub vivid: bool,
 }
@@ -61,7 +63,10 @@ impl Profiles {
             return Ok(());
         }
         let mut updated = self.items.clone();
-        if let Some(existing) = updated.iter_mut().find(|item| item.name == profile.name) {
+        if let Some(existing) = updated
+            .iter_mut()
+            .find(|item| item.name == profile.name && item.target == profile.target)
+        {
             *existing = profile;
         } else {
             updated.push(profile);
@@ -75,15 +80,16 @@ impl Profiles {
         Ok(())
     }
 
-    pub fn delete(&mut self, name: &str) -> Result<(), String> {
+    pub fn delete(&mut self, name: &str, target: Option<&str>) -> Result<(), String> {
         validate_name(name)?;
-        if !self.items.iter().any(|item| item.name == name) {
+        let matches = |item: &Profile| item.name == name && item.target.as_deref() == target;
+        if !self.items.iter().any(matches) {
             return Ok(());
         }
         let updated: Vec<_> = self
             .items
             .iter()
-            .filter(|profile| profile.name != name)
+            .filter(|profile| !matches(profile))
             .cloned()
             .collect();
         let next = Self {
@@ -100,7 +106,7 @@ impl Profiles {
             validate_profile(profile)?;
             if self.items[..index]
                 .iter()
-                .any(|item| item.name == profile.name)
+                .any(|item| item.name == profile.name && item.target == profile.target)
             {
                 return Err(format!("Duplicate profile name: {}", profile.name));
             }
@@ -172,6 +178,11 @@ fn validate_profile(profile: &Profile) -> Result<(), String> {
             return Err(format!("{label} must use #RRGGBB format"));
         }
     }
+    if let Some(target) = &profile.target
+        && !matches!(target.as_str(), "huntsman" | "firefly" | "blade" | "all")
+    {
+        return Err("Target must be huntsman, firefly, blade, or all".to_owned());
+    }
     Ok(())
 }
 
@@ -218,6 +229,7 @@ mod tests {
             color: "#12aBcF".into(),
             wheel: None,
             logo: None,
+            target: None,
             vivid: false,
         }
     }
@@ -241,14 +253,14 @@ mod tests {
     #[test]
     fn no_op_changes_never_touch_storage() {
         let (mut profiles, path) = store();
-        profiles.delete("Missing").unwrap();
+        profiles.delete("Missing", None).unwrap();
         assert!(!path.exists());
         profiles.save(profile("Desk")).unwrap();
         // A hard link exposes even a byte-identical atomic replacement.
         let original = path.with_extension("original");
         fs::hard_link(&path, &original).unwrap();
         profiles.save(profile("Desk")).unwrap();
-        profiles.delete("Missing").unwrap();
+        profiles.delete("Missing", None).unwrap();
         fs::write(&original, b"marker").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"marker");
         fs::remove_file(original).unwrap();
@@ -267,7 +279,7 @@ mod tests {
         let mut loaded = Profiles::load_from(path.clone()).unwrap();
         assert_eq!(loaded.items().len(), 2);
         assert_eq!(loaded.items()[0].dpi, 1600);
-        loaded.delete("Desk").unwrap();
+        loaded.delete("Desk", None).unwrap();
         let reloaded = Profiles::load_from(path.clone()).unwrap();
         assert_eq!(reloaded.items().len(), 1);
         assert_eq!(reloaded.items()[0].name, "Game");
@@ -282,6 +294,7 @@ mod tests {
         let profiles: Profiles = serde_json::from_str(legacy).unwrap();
         assert_eq!(profiles.items()[0].wheel, None);
         assert_eq!(profiles.items()[0].logo, None);
+        assert_eq!(profiles.items()[0].target, None);
     }
 
     #[test]
@@ -295,6 +308,23 @@ mod tests {
         let loaded = Profiles::load_from(path.clone()).unwrap();
         assert_eq!(loaded.items()[0], item);
         item.logo = Some("blue".into());
+        assert!(validate_profile(&item).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn optional_target_round_trips_and_validates() {
+        let (mut profiles, path) = store();
+        let mut item = profile("Targeted");
+        item.target = Some("firefly".into());
+        profiles.save(profile("Targeted")).unwrap();
+        profiles.save(item.clone()).unwrap();
+        let mut loaded = Profiles::load_from(path.clone()).unwrap();
+        assert_eq!(loaded.items(), &[profile("Targeted"), item.clone()]);
+        loaded.delete("Targeted", Some("firefly")).unwrap();
+        assert_eq!(loaded.items(), &[profile("Targeted")]);
+        item.target = Some("unknown".into());
         assert!(validate_profile(&item).is_err());
         fs::remove_file(&path).unwrap();
         fs::remove_dir(path.parent().unwrap()).unwrap();

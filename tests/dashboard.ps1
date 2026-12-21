@@ -92,6 +92,23 @@ try {
     if ($preset.wheel -ne '#00E5FF' -or $preset.logo -ne '#FF3871') { throw 'Zone edits lost' }
     1..10 | ForEach-Object { Send-LazerEvent 0x111 8 }
     if ((Read-LazerWrites) -ne $saved) { throw 'Unchanged profile triggered writes' }
+    # Save the same profile name on each available target in the isolated folder.
+    $byPid = @{'0226'='huntsman'; '029f'='blade'; '0c00'='firefly'}
+    for ($i=0; $i -lt $models.Count; $i++) {
+        if ($models[$i] -match '1532:(0226|029f|0c00)') {
+            $key=$byPid[$Matches[1]]
+            $null=[LazerProbe]::SendMessage($list,0x186,[IntPtr]$i,[IntPtr]::Zero)
+            Send-LazerEvent 0x111 65537
+            Send-LazerEvent 0x111 8
+            if ($key -notin (Get-Content $file -Raw | ConvertFrom-Json).items.target) { throw "Missing profile for $key" }
+        }
+    }
+    Send-LazerEvent 0x111 34
+    Send-LazerEvent 0x111 8
+    if ('all' -notin (Get-Content $file -Raw | ConvertFrom-Json).items.target) { throw 'Missing shared profile' }
+    Send-LazerEvent 0x111 13
+    $null=[LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)
+    if ($value.ToString() -ne '#123456') { throw 'Basilisk draft was lost' }
     Send-LazerEvent 0x10 0
     "Passed. Write bytes during save: $($saved-$initial). Idle, edits, rescans and unchanged saves: 0."
 } finally {

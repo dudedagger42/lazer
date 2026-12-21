@@ -2,7 +2,65 @@
 mod art;
 mod basilisk;
 mod devices;
+mod peripheral;
 mod profiles;
+use peripheral::{TARGETS, Target};
+
+// The dashboard has a single UI thread. Preserve unsaved edits per target.
+struct Draft {
+    fields: [String; 6],
+    vivid: bool,
+}
+const FIELDS: [i32; 6] = [3, 4, 5, 6, 28, 29];
+thread_local! {
+    static CURRENT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+    static DRAFTS:std::cell::RefCell<[Option<Draft>;5]>=const{std::cell::RefCell::new([const{None};5])};
+}
+fn target() -> Target {
+    TARGETS[CURRENT.get()]
+}
+fn select(w: HWND, index: usize) -> Result<(), String> {
+    if index >= TARGETS.len() {
+        return Err("This model has no lighting controls yet.".into());
+    }
+    if CURRENT.get() != index {
+        let old = Draft {
+            fields: FIELDS.map(|id| field(w, id)),
+            vivid: vivid(w),
+        };
+        let draft = DRAFTS
+            .with_borrow_mut(|drafts| {
+                drafts[CURRENT.get()] = Some(old);
+                drafts[index].take()
+            })
+            .unwrap_or_else(|| Draft {
+                fields: ["Everyday", "1600", "100", "#66ED62", "#66ED62", "#66ED62"]
+                    .map(str::to_owned),
+                vivid: true,
+            });
+        CURRENT.set(index);
+        for (id, value) in FIELDS.into_iter().zip(draft.fields) {
+            set(w, id, &value);
+        }
+        set_mode(w, draft.vivid);
+        list(w, 2, LB_RESETCONTENT, "");
+        tab(w, true);
+        reload(w)?;
+    } else {
+        tab(w, true);
+    }
+    set(
+        w,
+        10,
+        if index == 4 {
+            "Apply lighting sends the three groups to all supported devices. DPI stays unchanged."
+        } else {
+            "Edit a local profile or apply lighting to this device."
+        },
+    );
+    Ok(())
+}
+
 use profiles::{Profile, Profiles};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
@@ -48,23 +106,51 @@ fn refresh(w: HWND) -> Result<(), String> {
     list(w, 1, LB_RESETCONTENT, "");
     if models.is_empty() {
         list(w, 1, LB_ADDSTRING, "No Razer HID models found");
+        unsafe {
+            SendDlgItemMessageW(w, 1, LB_SETITEMDATA, 0, 5);
+        }
     }
     for d in models {
-        list(w, 1, LB_ADDSTRING, &format!("{}   ({})", d.name, d.id));
+        let row = list(w, 1, LB_ADDSTRING, &format!("{}   ({})", d.name, d.id));
+        let ix = TARGETS[..4]
+            .iter()
+            .position(|t| format!("1532:{:04x}", t.pid) == d.id)
+            .unwrap_or(5);
+        if row >= 0 {
+            unsafe {
+                SendDlgItemMessageW(w, 1, LB_SETITEMDATA, row as usize, ix as isize);
+            }
+        }
     }
     Ok(())
 }
 fn reload(w: HWND) -> Result<(), String> {
     let db = Profiles::load()?;
     list(w, 2, LB_RESETCONTENT, "");
-    for p in db.items() {
+    for p in db
+        .items()
+        .iter()
+        .filter(|p| p.target.as_deref() == target().key)
+    {
         list(w, 2, LB_ADDSTRING, &p.name);
     }
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
     match id {
+        1 => {
+            let i = list(w, 1, LB_GETCURSEL, "");
+            if i < 0 {
+                return Ok(());
+            }
+            let index = unsafe { SendDlgItemMessageW(w, 1, LB_GETITEMDATA, i as usize, 0) };
+            return select(w, index as usize);
+        }
+        34 => return select(w, 4),
         13 | 14 => {
+            if id == 13 && CURRENT.get() != 0 {
+                select(w, 0)?;
+            }
             tab(w, id == 14);
             return Ok(());
         }
@@ -78,12 +164,8 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
         }
         30 => {
             let colors = zone_colors(w)?;
-            basilisk::Basilisk::open()?.lighting(colors)?;
-            set(
-                w,
-                10,
-                "Lighting sent to Basilisk V3 Pro. Check the mouse visually. Colors have no readback.",
-            );
+            let message = peripheral::apply(target(), colors)?;
+            set(w, 10, &message);
             return Ok(());
         }
         32 | 33 => {
@@ -118,6 +200,9 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
         return refresh(w);
     }
     if id == 11 || id == 12 {
+        if CURRENT.get() != 0 {
+            return Err("Select the Basilisk for DPI controls.".into());
+        }
         let mouse = basilisk::Basilisk::open()?;
         let (x, y) = mouse.read()?;
         if id == 11 {
@@ -145,7 +230,9 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             let i = list(w, 2, LB_GETCURSEL, "") as usize;
             let p = db
                 .items()
-                .get(i)
+                .iter()
+                .filter(|p| p.target.as_deref() == target().key)
+                .nth(i)
                 .cloned()
                 .ok_or("Select a saved profile first.")?;
             if id == 9 {
@@ -158,7 +245,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                     )
                 } == IDYES
                 {
-                    db.delete(&p.name)?;
+                    db.delete(&p.name, p.target.as_deref())?;
                     reload(w)?;
                     set(w, 10, "Profile deleted.");
                 }
@@ -179,6 +266,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
         }
         8 => {
             let p = Profile {
+                target: target().key.map(str::to_owned),
                 name: field(w, 3).trim().into(),
                 dpi: field(w, 4)
                     .parse()
@@ -339,25 +427,30 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.4.1");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
-        label(dc, 282, 75, 25, WHITE, "Basilisk V3 Pro");
-        label(
-            dc,
-            282,
-            111,
-            14,
-            MUTED,
-            "HYPERSPEED     /     WIRELESS RECEIVER",
-        );
+        label(dc, 282, 75, 25, WHITE, target().name);
+        label(dc, 282, 111, 14, MUTED, target().subtitle);
         block(dc, 280, 150, 692, 297, PANEL);
         block(dc, 493, 174, 1, 248, INPUT);
         let colors = zone_colors(w).unwrap_or([0; 3]);
-        art::mouse(dc, 302, 182, colors);
+        match target().pid {
+            0x00ab => art::mouse(dc, 302, 182, colors),
+            0 => {
+                for (i, t) in TARGETS[..4].iter().enumerate() {
+                    let y = 190 + 54 * i as i32;
+                    label(dc, 305, y, 15, WHITE, t.name);
+                    for (k, c) in colors.into_iter().enumerate() {
+                        block(dc, 305 + 54 * k as i32, y + 24, 50, 8, c);
+                    }
+                }
+            }
+            pid => art::peripheral(dc, 302, 182, pid, colors),
+        }
         if light {
             label(dc, 524, 166, 20, GREEN, "STATIC LIGHTING");
-            for (i, title) in ["WHEEL", "LOGO", "UNDERGLOW"].iter().enumerate() {
+            for (i, title) in target().zones.iter().enumerate() {
                 let x = 524 + i as i32 * 144;
                 label(
                     dc,
@@ -429,7 +522,15 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID;
     let pressed = item.itemState & 1 != 0;
     if id == 1 {
-        fill(dc, r, if pressed { INPUT } else { SIDEBAR });
+        fill(
+            dc,
+            r,
+            if item.itemData == CURRENT.get() {
+                INPUT
+            } else {
+                SIDEBAR
+            },
+        );
         if item.itemID == u32::MAX {
             return;
         }
@@ -443,7 +544,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
             SendMessageW(item.hwndItem, LB_GETTEXT, i, text.as_mut_ptr() as isize);
             let name = String::from_utf16_lossy(&text[..len as usize]);
             let (name, pid) = name.split_once("   (").unwrap_or((&name, ""));
-            let live = pid == "1532:00ab)";
+            let live = item.itemData < 4;
             let c = if live { GREEN } else { MUTED };
             block(dc, 8, r.top + 11, 3, 30, c);
             label(
@@ -462,7 +563,11 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
                     12,
                     c,
                     if live {
-                        "HYPERSPEED   /   DPI"
+                        if item.itemData == 0 {
+                            "DPI + LIGHTING"
+                        } else {
+                            "LIGHTING"
+                        }
                     } else {
                         pid.trim_end_matches(')')
                     },
@@ -473,7 +578,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14);
-    let chosen = if matches!(id, 32 | 33) {
+    let chosen = if id == 34 {
+        CURRENT.get() == 4
+    } else if matches!(id, 32 | 33) {
         (id == 33) == vivid(w)
     } else if nav {
         (id == 14) == lighting(w)
@@ -580,7 +687,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                         }
                     }
                 }
-                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=33) && a >> 16 == 0))
+                if ((matches!(id, 1 | 2) && a >> 16 == 1)
+                    || (matches!(id, 7..=9 | 11..=34) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -663,7 +771,8 @@ fn main() {
             wide("Segoe UI").as_ptr(),
         );
         for (id, x, y, width, height, text) in [
-            (13, 252, 0, 168, 54, "PERFORMANCE"),
+            (13, 252, 0, 168, 54, "MOUSE DPI"),
+            (34, 786, 81, 186, 40, "All supported"),
             (14, 420, 0, 136, 54, "LIGHTING"),
             (1, 12, 124, 228, 224, ""),
             (7, 153, 74, 79, 32, "Rescan"),
@@ -708,7 +817,7 @@ fn main() {
                 1 => (
                     "LISTBOX",
                     WS_VSCROLL
-                        | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOSEL)
+                        | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY)
                             as u32,
                 ),
                 2 => (

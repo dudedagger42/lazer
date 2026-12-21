@@ -170,15 +170,80 @@ pub fn mouse(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
     }
 }
 
-#[test]
-#[ignore = "explicit artwork export"]
-fn export_mouse() {
-    let file = std::fs::File::create("assets/basilisk-top.png").unwrap();
-    let mut png = png::Encoder::new(file, 680, 888);
-    png.set_color(png::ColorType::Rgba);
-    png.set_depth(png::BitDepth::Eight);
-    png.write_header()
-        .unwrap()
-        .write_image_data(&raster(4, [0xffe500, 0x7138ff, 0xff64b5]))
-        .unwrap();
+/// Draw a compact top-down illustration for selected Razer peripherals.
+/// Supported product IDs: keyboard `0x0226`, RGB mat `0x0c00`, laptop `0x029f`.
+pub fn peripheral(dc: HDC, x: i32, y: i32, model: u16, colors: [u32; 3]) {
+    match model {
+        0x0226 => keyboard(dc, x, y, colors),
+        0x0c00 => mat(dc, x, y, colors),
+        0x029f => laptop(dc, x, y, colors),
+        _ => {}
+    }
+}
+
+// Schematic views use the same group order as the device reports.
+fn keyboard(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
+    let rect = |a, b, w, h, c| super::block(dc, x + a, y + b, w, h, c);
+    rect(0, 55, 170, 68, 0x090909);
+    rect(2, 57, 166, 63, 0x313131);
+    rect(1, 120, 168, 2, colors[1]);
+    for row in 0..6 {
+        for col in 0..22 {
+            if (row == 5 && (4..=9).contains(&col))
+                || (row == 4 && matches!(col, 14 | 16))
+                || (row == 3 && (14..=16).contains(&col))
+            {
+                continue;
+            }
+            let px = 5 + col * 7 + if col >= 14 { 3 } else { 0 } + if col >= 17 { 3 } else { 0 };
+            let py = 62 + row * 9 + if row == 0 { 0 } else { 2 };
+            let width = if row == 5 && col == 3 { 48 } else { 6 };
+            rect(px, py, width, 8, 0x111111);
+            rect(px + 1, py + 1, width - 2, 5, 0x383838);
+            rect(px + 2, py + 2, width - 4, 2, colors[0]);
+        }
+    }
+    rect(1, 126, 168, 38, 0x101010);
+    rect(3, 128, 164, 32, 0x303030);
+    rect(5, 129, 160, 2, 0x454545);
+    rect(72, 144, 26, 2, 0x505050);
+    rect(3, 161, 164, 2, colors[2]);
+}
+fn mat(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
+    let rect = |a, b, w, h, c| super::block(dc, x + a, y + b, w, h, c);
+    rect(3, 48, 164, 126, 0x111111);
+    rect(5, 50, 160, 122, 0x303030);
+    rect(5, 51, 3, 120, colors[0]);
+    rect(8, 169, 154, 3, colors[1]);
+    rect(162, 51, 3, 120, colors[2]);
+    rect(22, 46, 25, 7, 0x161616);
+    for i in 0..4 {
+        rect(139 + i * 2, 156 - i * 2, 3, 3, 0x666666);
+    }
+}
+fn laptop(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
+    let rect = |a, b, w, h, c| super::block(dc, x + a, y + b, w, h, c);
+    rect(7, 19, 156, 92, 0x0d0d0d);
+    for i in 0..80 {
+        rect(
+            12,
+            24 + i,
+            146,
+            1,
+            0x25201b + ((80 - i) as u32 / 4) * 0x010100,
+        );
+    }
+    rect(4, 112, 162, 92, 0x121212);
+    rect(6, 114, 158, 88, 0x363636);
+    rect(10, 120, 150, 50, 0x151515);
+    for row in 0..6 {
+        for col in 0..16 {
+            let px = 13 + col * 9;
+            let py = 122 + row * 8;
+            rect(px, py, 8, 7, 0x2a2a2a);
+            rect(px + 2, py + 2, 4, 2, colors[(col * 3 / 16) as usize]);
+        }
+    }
+    rect(56, 174, 58, 25, 0x191919);
+    rect(57, 175, 56, 23, 0x303030);
 }

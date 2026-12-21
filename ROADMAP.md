@@ -28,6 +28,13 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Preview on an original top-down illustration and send one custom frame on request.
 - Verify zone ordering on physical hardware before extending independent strip controls.
 
+## 0.5 preview - Peripheral lighting
+
+- Add a device picker for the Basilisk V3 Pro wireless receiver, Huntsman keyboard (`0226`), Firefly mouse mat (`0c00`), and Blade laptop keyboard (`029f`). DPI remains specific to the Basilisk receiver.
+- Save independent lighting profiles by target. Existing profiles load under Basilisk.
+- Apply three experimental static lighting colors to the selected device. The preview groups Huntsman lighting into keys, edge, and wrist rest, Firefly lighting into three strip sections, and Blade lighting into left, center, and right keyboard groups.
+- Use **All supported** to send three shared colors to connected supported devices. Verify the effect visually and record results separately for each device.
+
 ## 1.0 · Windows release
 
 - Package the app and document supported Windows versions and device capabilities.
