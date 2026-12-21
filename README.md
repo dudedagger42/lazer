@@ -8,8 +8,8 @@ A small, independent Windows desktop utility for Razer peripherals, written in R
 
 Available on the Blade 16 RZ09-0483 with HID product 029f. Opening Power or clicking Refresh reads the two fan tachometers, firmware control modes, charge ceiling, and Windows battery and AC state. These are snapshots. Selecting a preset makes no hardware change.
 
-- **Cooling** ? Auto returns both fans to firmware control. The optional AC-only boost requests 5000 RPM for five minutes while retaining the current performance profile. It declines to start if either fan already reports at least 5000 RPM, a manual mode is active, or the readings are unstable. Apply fans checks the controller setpoints. Measured speeds can differ from a requested target.
-- **Battery** ? Select 50?80% in 5% steps or Off, then click Apply limit. This changes the controller's charge ceiling and may persist across restarts. Off disables the cap. The app checks the setting for up to three seconds and skips unchanged settings.
+- **Cooling**  Choose Auto to return both fans to firmware control. The optional AC-only boost requests 5000 RPM for five minutes while retaining the current performance profile. It declines to start if either fan already reports at least 5000 RPM, a manual mode is active, or the readings are unstable. Apply fans checks the controller setpoints. Measured speeds can differ from a requested target.
+- **Battery**  Select a limit from 50% to 80% in 5% steps or Off, then click Apply limit. This changes the controller's charge ceiling and may persist across restarts. Off disables the cap. The app checks the setting for up to three seconds and skips unchanged settings.
 
 The app attempts to restore Auto on timeout, loss of AC, suspend, or normal exit. If the app is killed or the controller stops responding, automatic restoration is not guaranteed. Reopen Power and check both fans. Choose Auto and Apply fans if needed. Avoid running multiple fan controllers at the same time.
 
