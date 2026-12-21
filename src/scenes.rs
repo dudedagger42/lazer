@@ -1,5 +1,4 @@
-//! Local studio scenes. Device rows follow TARGETS[..4], columns follow each
-//! device's zone order. Store exact Windows COLORREFs, including black.
+//! Named lighting layers. None is transparent, Some(0) is black.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -11,13 +10,56 @@ use std::{
 
 pub type Colors = [[u32; 3]; 4];
 type Result<T> = std::result::Result<T, String>;
-type Library = BTreeMap<String, Colors>;
+type Library = BTreeMap<String, Vec<Layer>>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    pub colors: Vec<Option<u32>>,
+    pub effect: usize,
+    pub visible: bool,
+    pub speed: u32,
+    pub width: u32,
+    pub angle: u32,
+}
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Scene {
-    name: String,
-    colors: Colors,
+#[serde(deny_unknown_fields, untagged)]
+enum Scene {
+    Studio { name: String, layers: Vec<Layer> },
+    Legacy { name: String, colors: Colors },
+}
+
+// Match the row and column grouping used by the original HID frames.
+pub fn expand(colors: Colors) -> Vec<u32> {
+    let mut pixels = Vec::with_capacity(312);
+    pixels.extend(colors[0]);
+    for row in 0..9 {
+        let zone = match row {
+            0..=5 => 0,
+            6 | 7 => 1,
+            _ => 2,
+        };
+        pixels.extend([colors[1][zone]; 22]);
+    }
+    for color in colors[2] {
+        pixels.extend([color; 5]);
+    }
+    for _ in 0..6 {
+        pixels.extend((0..16).map(|col| colors[3][col * 3 / 16]));
+    }
+    pixels
+}
+
+fn legacy(colors: Colors) -> Layer {
+    Layer {
+        colors: expand(colors).into_iter().map(Some).collect(),
+        effect: 0,
+        visible: true,
+        speed: 50,
+        width: 80,
+        angle: 75,
+    }
 }
 
 fn path() -> Result<PathBuf> {
@@ -38,9 +80,21 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_colors(colors: &Colors) -> Result<()> {
-    if colors.iter().flatten().any(|&c| c > 0xffffff) {
-        return Err("Scene colors must be 24-bit RGB.".into());
+fn check_layers(layers: &[Layer]) -> Result<()> {
+    if !(1..=8).contains(&layers.len()) {
+        return Err("Use one to eight layers.".into());
+    }
+    for layer in layers {
+        if layer.colors.len() != 312 || layer.colors.iter().flatten().any(|&c| c > 0xffffff) {
+            return Err("Expected 312 RGB or transparent pixels per layer.".into());
+        }
+        if !(10..=400).contains(&layer.width)
+            || layer.angle >= 360
+            || layer.effect > 5
+            || !(1..=100).contains(&layer.speed)
+        {
+            return Err("Invalid scene effect or speed.".into());
+        }
     }
     Ok(())
 }
@@ -54,33 +108,37 @@ fn read(path: &Path) -> Result<Library> {
     let scenes: Vec<Scene> =
         serde_json::from_slice(&bytes).map_err(|e| format!("Cannot parse scenes: {e}"))?;
     let mut library = Library::new();
-    for Scene { name, colors } in scenes {
+    for scene in scenes {
+        let (name, layers) = match scene {
+            Scene::Studio { name, layers } => (name, layers),
+            Scene::Legacy { name, colors } => (name, vec![legacy(colors)]),
+        };
         check_name(&name)?;
-        check_colors(&colors)?;
-        if library.insert(name, colors).is_some() {
+        check_layers(&layers)?;
+        if library.insert(name, layers).is_some() {
             return Err("Duplicate names in scenes.json.".into());
         }
     }
     Ok(library)
 }
 
-fn update(path: &Path, name: &str, next: Option<Colors>) -> Result<()> {
+fn update(path: &Path, name: &str, next: Option<&[Layer]>) -> Result<()> {
     check_name(name)?;
-    if let Some(colors) = &next {
-        check_colors(colors)?;
+    if let Some(layers) = next {
+        check_layers(layers)?;
     }
     let mut library = read(path)?;
-    if library.get(name).copied() == next {
+    if library.get(name).map(Vec::as_slice) == next {
         return Ok(());
     }
-    if let Some(colors) = next {
-        library.insert(name.to_owned(), colors);
+    if let Some(layers) = next {
+        library.insert(name.to_owned(), layers.to_vec());
     } else {
         library.remove(name);
     }
     let scenes: Vec<_> = library
         .into_iter()
-        .map(|(name, colors)| Scene { name, colors })
+        .map(|(name, layers)| Scene::Studio { name, layers })
         .collect();
     let bytes = serde_json::to_vec(&scenes).map_err(|e| e.to_string())?;
     let dir = path.parent().ok_or("Invalid scenes path")?;
@@ -106,16 +164,15 @@ pub fn names() -> Result<Vec<String>> {
     Ok(read(&path()?)?.into_keys().collect())
 }
 
-pub fn load(name: &str) -> Result<Colors> {
+pub fn load(name: &str) -> Result<Vec<Layer>> {
     check_name(name)?;
     read(&path()?)?
-        .get(name)
-        .copied()
+        .remove(name)
         .ok_or_else(|| "Scene not found.".into())
 }
 
-pub fn save(name: &str, colors: Colors) -> Result<()> {
-    update(&path()?, name, Some(colors))
+pub fn save(name: &str, layers: &[Layer]) -> Result<()> {
+    update(&path()?, name, Some(layers))
 }
 
 pub fn delete(name: &str) -> Result<()> {
@@ -140,24 +197,51 @@ mod tests {
     }
 
     #[test]
+    fn saved_wave_restores_the_marquee_on_reopen() {
+        let p = test_path();
+        let mut e = crate::editor::Editor::new();
+        e.add(2).unwrap();
+        for i in crate::canvas::hit((398, 315, 453, 341), 100, (0, 0)) {
+            e.selected[i] = true;
+        }
+        e.include();
+        e.assign(Some(0x7138ff));
+        assert_eq!(e.count(), 20);
+        update(&p, "Keys", Some(&e.doc.layers)).unwrap();
+        let mut reopened = crate::editor::Editor::new();
+        reopened.doc.layers = read(&p).unwrap().remove("Keys").unwrap();
+        reopened.recall();
+        assert_eq!(reopened.selected, e.selected);
+        reopened.doc.active = 1;
+        reopened.recall();
+        assert_ne!(reopened.selected, e.selected);
+        reopened.doc.active = 0;
+        reopened.recall();
+        assert_eq!(reopened.selected, e.selected);
+        fs::remove_file(p).unwrap();
+    }
+
+    #[test]
     fn scene_roundtrip_and_no_rewrites() {
         let p = test_path();
-        let mut colors = [[0; 3]; 4];
-        colors[3][2] = 0xffeeaa;
+        let mut colors = vec![legacy([[0; 3]; 4]), legacy([[1; 3]; 4])];
+        colors[1].colors[2] = None;
+        colors[1].visible = false;
+        colors[1].effect = 5;
         update(&p, "First", None).unwrap();
         assert!(!p.exists());
-        update(&p, "First", Some(colors)).unwrap();
-        update(&p, "Other", Some([[1; 3]; 4])).unwrap();
+        update(&p, "First", Some(&colors)).unwrap();
+        update(&p, "Other", Some(&[legacy([[1; 3]; 4])])).unwrap();
         assert_eq!(read(&p).unwrap()["First"], colors);
         let mut bytes = fs::read(&p).unwrap();
         bytes.push(b' ');
         fs::write(&p, &bytes).unwrap();
-        update(&p, "First", Some(colors)).unwrap();
+        update(&p, "First", Some(&colors)).unwrap();
         update(&p, "Absent", None).unwrap();
         assert_eq!(fs::read(&p).unwrap(), bytes);
         update(&p, "Other", None).unwrap();
-        colors[0][0] = 0xffffff;
-        update(&p, "First", Some(colors)).unwrap();
+        colors[0].colors[0] = Some(0xffffff);
+        update(&p, "First", Some(&colors)).unwrap();
         assert_eq!(read(&p).unwrap(), Library::from([("First".into(), colors)]));
         fs::remove_file(p).unwrap();
     }
@@ -165,12 +249,56 @@ mod tests {
     #[test]
     fn reject_invalid_input_and_preserve_malformed_scenes() {
         let p = test_path();
-        assert!(update(&p, "", Some([[0; 3]; 4])).is_err());
-        assert!(update(&p, "Scene", Some([[0x1000000; 3]; 4])).is_err());
+        assert!(update(&p, "", Some(&[legacy([[0; 3]; 4])])).is_err());
+        assert!(update(&p, "Scene", Some(&[legacy([[0x1000000; 3]; 4])])).is_err());
         assert!(!p.exists());
         fs::write(&p, b"[{").unwrap();
-        assert!(update(&p, "Scene", Some([[0; 3]; 4])).is_err());
+        assert!(update(&p, "Scene", Some(&[legacy([[0; 3]; 4])])).is_err());
         assert_eq!(fs::read(&p).unwrap(), b"[{");
         fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn reads_legacy_without_rewriting() {
+        let p = test_path();
+        let old = br#"[{"name":"old","colors":[[0,1,2],[3,4,5],[6,7,8],[9,10,11]]}]"#;
+        fs::write(&p, old).unwrap();
+        let library = read(&p).unwrap();
+        let layer = &library["old"][0];
+        for i in [
+            0, 1, 2, 3, 134, 135, 178, 179, 200, 201, 205, 206, 210, 211, 215, 216, 221, 222, 226,
+            227, 231, 311,
+        ] {
+            let expected = match i {
+                0..=2 => i,
+                3..=134 => 3,
+                135..=178 => 4,
+                179..=200 => 5,
+                201..=205 => 6,
+                206..=210 => 7,
+                211..=215 => 8,
+                216..=221 => 9,
+                222..=226 => 10,
+                _ => 11,
+            };
+            assert_eq!(layer.colors[i], Some(expected as u32));
+        }
+        update(&p, "old", Some(&library["old"])).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), old);
+        fs::remove_file(p).unwrap();
+    }
+    #[test]
+    fn validates_layers() {
+        let mut l = legacy([[0; 3]; 4]);
+        assert!(check_layers(&[]).is_err());
+        assert!(check_layers(&vec![l.clone(); 9]).is_err());
+        for (effect, speed) in [(6, 50), (0, 0), (1, 101)] {
+            l.effect = effect;
+            l.speed = speed;
+            assert!(check_layers(std::slice::from_ref(&l)).is_err());
+        }
+        l.speed = 1;
+        l.colors.pop();
+        assert!(check_layers(&[l]).is_err());
     }
 }

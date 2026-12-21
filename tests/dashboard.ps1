@@ -160,12 +160,21 @@ try {
     $null=[LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)
     if ($value.ToString() -ne '#123456') { throw 'Basilisk draft was lost' }
     $beforeScene=Read-LazerWrites
-    foreach ($id in 14,91,121,103,113,119,111,116) { Send-LazerEvent 0x111 $id }
+    foreach ($id in 14,91,107) { Send-LazerEvent 0x111 $id }
+    # Drag a marquee around several keyboard keys only.
+    $null=[LazerProbe]::SendMessage($window,0x201,[IntPtr]::Zero,[IntPtr](398 + 315*65536))
+    $null=[LazerProbe]::SendMessage($window,0x200,[IntPtr]::Zero,[IntPtr](453 + 341*65536))
+    $null=[LazerProbe]::SendMessage($window,0x202,[IntPtr]::Zero,[IntPtr](453 + 341*65536))
+    Send-LazerEvent 0x111 113
+    # Leave the layer and return. Editing should now affect only its prior mask.
+    foreach ($id in 134,133,116) { Send-LazerEvent 0x111 $id }
     if ((Read-LazerWrites) -ne $beforeScene) {throw 'Preview wrote to disk'}
     Send-LazerEvent 0x111 125
     $sceneWrites=Read-LazerWrites
     $scene=(Get-Content (Join-Path $root 'Lazer\scenes.json') -Raw | ConvertFrom-Json)[0]
-    if ($scene.colors[1][2] -ne 0xffe500 -or $scene.colors[3][2] -ne 0x7138ff) {throw 'Independent scene colors lost'}
+    $keys=@($scene.layers[0].colors | Where-Object { $null -ne $_ })
+    if ($scene.layers[0].effect -ne 2 -or $keys.Count -lt 2 -or $keys.Count -gt 40 -or ($keys | Where-Object { $_ -ne 0x7138ff })) {throw 'Marquee or layer recall failed'}
+    if ($null -ne $scene.layers[0].colors[0] -or $null -ne $scene.layers[0].colors[216]) {throw 'Selection leaked to other devices'}
     Send-LazerEvent 0x111 125
     if ((Read-LazerWrites) -ne $sceneWrites) {throw 'Unchanged scene triggered a write'}
     Send-LazerEvent 0x10 0

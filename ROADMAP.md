@@ -52,10 +52,16 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Open device settings from the hardware grid. Show and control firmware Max fan on the supported Blade.
 - Preview, save and apply independent static colors for 12 zones across four devices.
 
+## 0.9 - Advanced lighting workspace
+
+- Select an effect, then assign keys or zones on the shared canvas. Restore highlights when revisiting a layer.
+- Save and load layered scenes. Preview Static, Breath, Wave, Wheel, Cycle and Stars. Offer single-frame and opt-in live output.
+- Verify physical key alignment and animation throughput on each device.
+
 ## Next - Macros and RGB effects
 
 - Add a local macro editor with explicit key actions, delays, playback and an emergency stop.
-- Extend scenes with effect layers, animation and brightness controls.
+- Extend scenes with brightness controls and additional effects.
 - Keep edits in memory until Save and verify idle disk activity stays at zero.
 
 ## 1.0 · Windows release

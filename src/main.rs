@@ -1,9 +1,11 @@
 #![windows_subsystem = "windows"]
 mod art;
 mod basilisk;
+mod canvas;
 mod cpu;
 mod devices;
 mod display;
+mod editor;
 mod keep_lit;
 mod peripheral;
 mod power;
@@ -541,7 +543,9 @@ fn paint(w: HWND) {
         let mut ps = std::mem::zeroed();
         let dc = BeginPaint(w, &mut ps);
         let light = lighting(w);
-        block(dc, 0, 0, 1000, 648, BG);
+        if !studio::advanced() {
+            block(dc, 0, 0, 1000, 648, BG);
+        }
         block(dc, 0, 0, 1000, 54, SIDEBAR);
         block(dc, 0, 54, 1000, 1, LINE);
         for i in 0..3 {
@@ -565,7 +569,19 @@ fn paint(w: HWND) {
             return;
         }
         if studio::home() || studio::advanced() {
-            studio::paint(dc);
+            let buffer = CreateCompatibleDC(dc);
+            let bitmap = CreateCompatibleBitmap(dc, 1000, 648);
+            if buffer.is_null() || bitmap.is_null() {
+                studio::paint(dc);
+            } else {
+                let prev = SelectObject(buffer, bitmap);
+                block(buffer, 0, 55, 1000, 593, BG);
+                studio::paint(buffer);
+                BitBlt(dc, 0, 55, 1000, 593, buffer, 0, 55, SRCCOPY);
+                SelectObject(buffer, prev);
+            }
+            DeleteObject(bitmap);
+            DeleteDC(buffer);
             EndPaint(w, &ps);
             return;
         }
@@ -895,25 +911,44 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
         match msg {
             WM_PAINT => paint(w),
             WM_TIMER if a == display::TIMER => display::tick(w),
-            WM_LBUTTONDOWN if studio::advanced() => studio::click(w, b),
+            WM_TIMER if a == studio::TIMER => studio::tick(w),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP
+            | WM_CAPTURECHANGED
+                if studio::advanced() =>
+            {
+                studio::pointer(w, msg, b)
+            }
             WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP if power::slider(w, msg, b) => return 0,
-            WM_TIMER if a == power::TIMER => power::tick(w),
+            WM_TIMER if a == power::TIMER => {
+                studio::stop(w);
+                power::tick(w)
+            }
             WM_POWERBROADCAST if a == PBT_APMPOWERSTATUSCHANGE as usize => {
+                studio::stop(w);
                 power::power_changed(w);
                 display::power_changed(w);
                 return 1;
             }
             WM_ENDSESSION if a != 0 => {
+                studio::stop(w);
                 display::close(w);
                 power::stop_boost(w)
             }
-            WM_TIMER if a == keep_lit::TIMER => keep_lit::tick(w),
-            WM_WTSSESSION_CHANGE => keep_lit::session(w, a as u32),
+            WM_TIMER if a == keep_lit::TIMER => {
+                if !studio::live() {
+                    keep_lit::tick(w);
+                }
+            }
+            WM_WTSSESSION_CHANGE => {
+                studio::stop(w);
+                keep_lit::session(w, a as u32)
+            }
             WM_POWERBROADCAST if a == PBT_POWERSETTINGCHANGE as usize && b != 0 => {
                 keep_lit::display(w, b);
                 return 1;
             }
             WM_POWERBROADCAST if a == PBT_APMSUSPEND as usize => {
+                studio::stop(w);
                 power::stop_boost(w);
                 keep_lit::suspend(w, true);
                 return 1;
@@ -965,7 +1000,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=38|40..=89|90..=117|119..=122|124..=128)
+                    || (matches!(id, 7..=9 | 11..=38|40..=89|90..=117|119..=122|124..=148)
                         && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
@@ -991,6 +1026,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 return GetStockObject(DC_BRUSH) as isize;
             }
             WM_DESTROY => {
+                studio::stop(w);
                 display::close(w);
                 power::stop_boost(w);
                 keep_lit::close(w);

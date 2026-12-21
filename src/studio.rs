@@ -1,5 +1,9 @@
 use super::*;
+use editor::*;
 use scenes::Colors;
+use std::cell::RefCell;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+
 use std::cell::Cell;
 const INITIAL: Colors = [[0x62ed66; 3]; 4];
 thread_local! {
@@ -8,9 +12,7 @@ thread_local! {
     static ONLINE:Cell<[bool;4]>=const{Cell::new([false;4])};
     static COLORS:Cell<Colors>=const{Cell::new(INITIAL)};
     static SYNCING:Cell<bool>=const{Cell::new(false)};
-    static SELECTED:Cell<u16>=const{Cell::new(1)};
-    static ZONE:Cell<usize>=const{Cell::new(0)};
-    static PREVIOUS:Cell<Option<Colors>>=const{Cell::new(None)};
+    static ED:RefCell<Editor>=RefCell::new(Editor::new());
     static STARTED:Cell<bool>=const{Cell::new(false)};
 }
 pub fn advanced() -> bool {
@@ -45,17 +47,31 @@ pub fn controls() -> Vec<Control> {
         (91, 742, 10, 112, 34, "Advanced"),
         (96, 848, 73, 128, 35, "Rescan"),
         (97, 630, 81, 142, 40, "Mouse DPI"),
-        (118, 704, 209, 240, 23, "#66ED62"),
-        (119, 700, 309, 119, 34, "Fill device"),
-        (120, 827, 309, 119, 34, "Fill all"),
-        (121, 700, 351, 119, 34, "Spectrum"),
-        (122, 827, 351, 119, 34, "Undo"),
-        (123, 704, 429, 240, 23, "Everyday"),
-        (124, 700, 472, 76, 34, "Load"),
-        (125, 783, 472, 76, 34, "Save"),
-        (126, 866, 472, 80, 34, "Delete"),
-        (127, 700, 521, 246, 40, "Apply scene"),
+        (143, 815, 313, 170, 23, "Rainbow"),
+        (144, 906, 442, 35, 22, "-"),
+        (145, 947, 442, 35, 22, "+"),
+        (146, 815, 442, 35, 22, "-"),
+        (147, 856, 442, 35, 22, "+"),
+        (104, 187, 99, 146, 31, "Quick selections  \u{25be}"),
+        (111, 621, 99, 32, 31, "-"),
+        (119, 723, 99, 32, 31, "+"),
+        (120, 760, 99, 36, 31, "Fit"),
+        (121, 341, 99, 85, 31, "Preview"),
+        (122, 434, 99, 68, 31, "Undo"),
+        (129, 507, 99, 68, 31, "Redo"),
+        (118, 822, 215, 155, 22, "#66ED62"),
+        (123, 13, 62, 159, 22, "Everyday"),
+        (124, 182, 60, 72, 29, "Load"),
+        (125, 813, 60, 77, 29, "Save"),
+        (126, 902, 60, 82, 29, "Delete"),
+        (127, 814, 541, 109, 40, "Apply frame"),
+        (148, 929, 541, 57, 40, "Live"),
         (128, 680, 72, 140, 36, "Blade power"),
+        (130, 8, 417, 51, 28, "Hide"),
+        (131, 117, 417, 55, 28, "Delete"),
+        (132, 814, 468, 172, 32, "Clear selected"),
+        (141, 63, 417, 25, 28, "\u{2191}"),
+        (142, 91, 417, 23, 28, "\u{2193}"),
     ];
     for (i, t) in TARGETS[..4].iter().enumerate() {
         let n = i as i32;
@@ -67,31 +83,35 @@ pub fn controls() -> Vec<Control> {
             224,
             t.name,
         ));
-        let (x, y) = origin(i);
-        for j in 0..3 {
-            v.push((
-                100 + n * 3 + j,
-                x + 179,
-                y + 58 + j * 49,
-                124,
-                40,
-                t.zones[j as usize],
-            ));
-        }
+        v.push((100 + n, 7, 119 + n * 26, 166, 25, t.name));
     }
     for i in 0..6 {
-        v.push((112 + i, 699 + i * 42, 251, 40, 40, SWATCHES[i as usize]));
+        v.push((
+            105 + i,
+            6 + (i % 3) * 57,
+            476 + 58 * (i / 3),
+            54,
+            55,
+            EFFECTS[i as usize],
+        ));
+        v.push((112 + i, 813 + i * 29, 250, 28, 30, SWATCHES[i as usize]));
+    }
+    for i in 0..8 {
+        v.push((133 + i, 7, 251 + 20 * i, 166, 20, "Layer"));
     }
     v
-}
-fn origin(i: usize) -> (i32, i32) {
-    (20 + 328 * (i as i32 % 2), 116 + 237 * (i as i32 / 2))
 }
 pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
     HOME.set(devices);
     ADV.set(advanced);
+    if !advanced {
+        stop(w);
+        unsafe {
+            KillTimer(w, TIMER);
+        }
+    }
     unsafe {
-        for id in 1..=128 {
+        for id in 1..=148 {
             if matches!(id, 10 | 13 | 14 | 40 | 41..=89) {
                 continue;
             }
@@ -103,7 +123,7 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
                 90 | 91 => base || advanced,
                 92..=96 => devices,
                 97 => base && CURRENT.get() == 0,
-                100..=127 => advanced,
+                100..=127 | 129..=148 => advanced,
                 128 => devices && ONLINE.get()[3],
                 _ => !devices && !advanced && !power::visible(),
             };
@@ -116,70 +136,260 @@ fn hex(c: u32) -> String {
     let [r, g, b, _] = c.to_le_bytes();
     format!("#{r:02X}{g:02X}{b:02X}")
 }
+
 fn sync(w: HWND) {
-    let i = ZONE.get();
+    let (count, hex_value, visible, animation, paused, layer_count, cycle) = ED.with_borrow(|e| {
+        let layer = e.layer();
+        let first = e
+            .selected
+            .iter()
+            .position(|s| *s)
+            .and_then(|i| layer.colors[i]);
+        (
+            e.count(),
+            first.map(hex).unwrap_or_default(),
+            layer.visible,
+            e.animated(),
+            e.paused.is_some(),
+            e.doc.layers.len(),
+            layer.effect == 4,
+        )
+    });
+    let wave = ED.with_borrow(|e| e.layer().effect == 2);
+    unsafe {
+        for i in 143..=147 {
+            let show = wave || (i == 143 && ED.with_borrow(|e| e.layer().effect == 3));
+            ShowWindow(GetDlgItem(w, i), if show { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+    if !animation || paused {
+        stop(w);
+    }
+    unsafe {
+        EnableWindow(GetDlgItem(w, 148), (animation && !paused) as i32);
+        EnableWindow(GetDlgItem(w, 127), (!live()) as i32);
+        EnableWindow(GetDlgItem(w, 143), (count > 0) as i32);
+    }
     SYNCING.set(true);
-    set(w, 118, &hex(COLORS.get()[i / 3][i % 3]));
+    set(w, 118, &hex_value);
     SYNCING.set(false);
+    set(w, 130, if visible { "Hide" } else { "Show" });
+    set(w, 121, if paused { "Play" } else { "Pause" });
+    unsafe {
+        for id in 112..=118 {
+            EnableWindow(GetDlgItem(w, id), (count > 0 && !cycle) as i32);
+        }
+        for i in 0..8 {
+            ShowWindow(
+                GetDlgItem(w, 133 + i),
+                if advanced() && i < layer_count as i32 {
+                    SW_SHOWNA
+                } else {
+                    SW_HIDE
+                },
+            );
+        }
+        EnableWindow(GetDlgItem(w, 121), animation as i32);
+        EnableWindow(GetDlgItem(w, 132), (count > 0) as i32);
+        if advanced() && animation && !paused {
+            SetTimer(w, TIMER, 60, None);
+        } else {
+            KillTimer(w, TIMER);
+        }
+    }
     redraw(w);
 }
 pub fn edit(w: HWND) {
     if !advanced() || SYNCING.get() {
         return;
     }
-    let Some(c) = rgb(&field(w, 118)) else {
-        return;
-    };
-    let mut colors = COLORS.get();
-    for (i, color) in colors.iter_mut().flatten().enumerate() {
-        if selected(i) {
-            *color = c;
-        }
-    }
-    if colors != COLORS.get() {
-        PREVIOUS.set(Some(COLORS.replace(colors)));
+    if let Some(c) = rgb(&field(w, 118)) {
+        ED.with_borrow_mut(|e| {
+            if e.count() > 0 {
+                e.checkpoint();
+                e.assign(Some(c));
+            }
+        });
         redraw(w);
     }
 }
-fn selected(i: usize) -> bool {
-    SELECTED.get() & (1 << i) != 0
-}
-fn hit(x: i32, y: i32) -> Option<usize> {
-    for i in 0..4 {
-        let (left, top) = origin(i);
-        let (x, y) = (x - left - 5, y - top - 2);
-        if !(0..170).contains(&x) || !(0..222).contains(&y) {
-            continue;
-        }
-        let zone = match i {
-            0 if (58..115).contains(&x) && y < 85 => 0,
-            0 if (53..120).contains(&x) && y >= 110 => 1,
-            0 => 2,
-            1 if y < 115 => 0,
-            1 if y < 132 => 1,
-            1 => 2,
-            2 if y >= 150 => 1,
-            2 if x < 45 => 0,
-            2 if x >= 125 => 2,
-            2 => 1,
-            _ if x < 67 => 0,
-            _ if x < 112 => 1,
-            _ => 2,
-        };
-        return Some(i * 3 + zone);
-    }
-    None
-}
-pub fn click(w: HWND, b: isize) {
-    if let Some(i) = hit(b as i16 as i32, (b >> 16) as i16 as i32)
-        && let Err(e) = command(w, 100 + i as i32)
-    {
-        set(w, 10, &e);
-    }
-}
 fn validate(w: HWND) -> Result<(), String> {
-    rgb(&field(w, 118)).ok_or("Enter a six-digit #RRGGBB color before continuing.")?;
+    let value = field(w, 118);
+    if !value.is_empty() && rgb(&value).is_none() {
+        return Err("Enter a color in #RRGGBB format.".into());
+    }
     Ok(())
+}
+pub const TIMER: usize = 12;
+pub fn tick(w: HWND) {
+    send_latest(w);
+    unsafe {
+        InvalidateRect(
+            w,
+            &RECT {
+                left: 180,
+                top: 136,
+                right: 800,
+                bottom: 596,
+            },
+            0,
+        );
+    }
+}
+fn additive() -> bool {
+    unsafe { GetKeyState(VK_CONTROL as i32) < 0 }
+}
+fn select_range(e: &mut Editor, lo: usize, hi: usize) {
+    let add = additive();
+    if !add {
+        e.selected.fill(false);
+    }
+    let on = !add || !e.selected[lo..hi].iter().all(|v| *v);
+    e.selected[lo..hi].fill(on);
+}
+fn quick(w: HWND) -> Result<(), String> {
+    let mut ranges = vec![("All devices".to_string(), 0, COUNT)];
+    for (i, (a, b)) in RANGES.iter().copied().enumerate() {
+        ranges.push((TARGETS[i].name.into(), a, b));
+        for (j, zone) in TARGETS[i].zones.iter().enumerate() {
+            let (l, r) = match i {
+                0 => (a + j, a + j + 1),
+                1 => [(3, 135), (135, 179), (179, 201)][j],
+                2 => (a + 5 * j, a + 5 * j + 5),
+                _ => (0, 0),
+            };
+            ranges.push((format!("     {zone}"), l, r));
+        }
+    }
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return Err("Could not open selections.".into());
+        }
+        for (n, (name, _, _)) in ranges.iter().enumerate() {
+            AppendMenuW(menu, MF_STRING, n + 1, wide(name).as_ptr());
+        }
+        let mut r = RECT::default();
+        GetWindowRect(GetDlgItem(w, 104), &mut r);
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY,
+            r.left,
+            r.bottom,
+            0,
+            w,
+            null(),
+        );
+        DestroyMenu(menu);
+        if id > 0 {
+            let (_, a, b) = ranges[id as usize - 1];
+            ED.with_borrow_mut(|e| {
+                if b > 0 {
+                    select_range(e, a, b);
+                } else {
+                    if !additive() {
+                        e.selected.fill(false);
+                    }
+                    for i in 0..96 {
+                        if (i % 16) * 3 / 16 == id as usize - 15 {
+                            e.selected[216 + i] = true;
+                        }
+                    }
+                }
+            });
+        }
+    }
+    Ok(())
+}
+pub fn pointer(w: HWND, msg: u32, b: isize) {
+    let pt = (b as i16 as i32, (b >> 16) as i16 as i32);
+    let (x, y) = pt;
+    let down = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
+    let up = matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP);
+    if msg == WM_CAPTURECHANGED {
+        ED.with_borrow_mut(|e| e.drag = None);
+        return;
+    }
+    if down {
+        let active = ED.with_borrow_mut(|e| {
+            e.drag = if (180..800).contains(&x) && (136..596).contains(&y) {
+                if msg == WM_RBUTTONDOWN {
+                    Some(Drag::Pan(pt, e.pan))
+                } else {
+                    Some(Drag::Box(
+                        pt,
+                        pt,
+                        if additive() {
+                            e.selected.clone()
+                        } else {
+                            vec![false; COUNT]
+                        },
+                    ))
+                }
+            } else if (815..985).contains(&x)
+                && (292..318).contains(&y)
+                && e.count() > 0
+                && e.layer().effect != 4
+            {
+                e.checkpoint();
+                Some(Drag::Hue)
+            } else if (815..985).contains(&x) && (392..423).contains(&y) && e.layer().effect != 0 {
+                e.checkpoint();
+                Some(Drag::Speed)
+            } else {
+                None
+            };
+            e.drag.is_some()
+        });
+        if !active {
+            return;
+        }
+        unsafe {
+            SetCapture(w);
+        }
+    }
+    if !ED.with_borrow(|e| e.drag.is_some()) {
+        return;
+    }
+    ED.with_borrow_mut(|e| {
+        match &mut e.drag {
+            Some(Drag::Box((sx, sy), end, base)) => {
+                *end = pt;
+                let r = ((*sx).min(x), (*sy).min(y), (*sx).max(x), (*sy).max(y));
+                e.selected.clone_from(base);
+                for i in canvas::hit(r, e.zoom, e.pan) {
+                    e.selected[i] = !base[i];
+                }
+            }
+            Some(Drag::Pan((sx, sy), (px, py))) => {
+                let dx = (e.zoom - 100) * 3;
+                let dy = (e.zoom - 100) * 2;
+                e.pan = (
+                    (*px + x - *sx).clamp(-dx, dx),
+                    (*py + y - *sy).clamp(-dy, dy),
+                );
+            }
+            Some(Drag::Hue) => e.assign(Some(hue((x - 815).clamp(0, 169) as f32 / 170.))),
+            Some(Drag::Speed) => e.layer_mut().speed = ((x - 815) * 100 / 169).clamp(1, 100) as u32,
+            None => {}
+        }
+        if up {
+            if matches!(e.drag, Some(Drag::Box(..))) {
+                e.include();
+            }
+            e.drag = None;
+        }
+    });
+    if up {
+        unsafe {
+            ReleaseCapture();
+        }
+        sync(w);
+    } else {
+        unsafe {
+            InvalidateRect(w, null(), 0);
+        }
+    }
 }
 fn load_menu(w: HWND) -> Result<(), String> {
     let names = scenes::names()?;
@@ -216,13 +426,20 @@ fn load_menu(w: HWND) -> Result<(), String> {
     if n > 0 {
         let name = &names[n as usize - 1];
         let colors = scenes::load(name)?;
-        PREVIOUS.set(Some(COLORS.replace(colors)));
+        ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            e.doc = Document {
+                layers: colors,
+                active: 0,
+            };
+            e.recall();
+        });
         set(w, 123, name);
         sync(w);
         set(
             w,
             10,
-            "Scene loaded for preview. Apply scene sends colors to connected devices.",
+            "Scene loaded. Select a layer to see its assigned keys.",
         );
     }
     Ok(())
@@ -248,6 +465,9 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
         }
         91 => {
             power::show(w, false);
+            if STARTED.get() {
+                ED.with_borrow_mut(Editor::recall);
+            }
             if !STARTED.replace(true)
                 && let Ok(colors) = zone_colors(w)
             {
@@ -257,14 +477,16 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
                 } else {
                     scene[CURRENT.get()] = colors;
                 }
-                COLORS.set(scene);
+                ED.with_borrow_mut(|e| {
+                    e.layer_mut().colors = scenes::expand(scene).into_iter().map(Some).collect()
+                });
             }
             switch(w, false, true, false);
             sync(w);
             set(
                 w,
                 10,
-                "Click a device or zone. Ctrl-click to select multiple zones, then choose a color.",
+                "Add an effect, then drag over keys. Ctrl adds to the selection. Right-drag to pan.",
             );
         }
         92..=95 => {
@@ -282,52 +504,122 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
         97 => tab(w, false),
         128 => return super::command(w, 40),
         _ if !advanced() => return Ok(()),
-        100..=111 => {
-            validate(w)?;
-            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
-            let i = (id - 100) as usize;
-            let mut mask = 1u16 << i;
-            if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 && SELECTED.get() != mask {
-                mask ^= SELECTED.get();
-            }
-            SELECTED.set(mask);
-            ZONE.set(if selected(i) {
-                i
-            } else {
-                mask.trailing_zeros() as usize
+
+        100..=103 => {
+            let (a, b) = RANGES[(id - 100) as usize];
+            ED.with_borrow_mut(|e| {
+                select_range(e, a, b);
+                e.include();
             });
-            sync(w);
         }
-        112..=117 => set(w, 118, SWATCHES[(id - 112) as usize]),
-        119..=121 => {
-            validate(w)?;
-            let mut c = COLORS.get();
-            PREVIOUS.set(Some(c));
-            let i = ZONE.get();
-            let col = c[i / 3][i % 3];
-            match id {
-                119 => c[i / 3] = [col; 3],
-                120 => c = [[col; 3]; 4],
-                _ => {
-                    for (j, v) in c.iter_mut().flatten().enumerate() {
-                        *v = rgb(SWATCHES[j % 6]).unwrap();
-                    }
+        104 => {
+            quick(w)?;
+            ED.with_borrow_mut(Editor::include);
+        }
+        105..=110 => {
+            ED.with_borrow_mut(|e| e.add((id - 105) as usize))?;
+            set(
+                w,
+                10,
+                "Drag across keys, choose a device or use Quick selections to assign this effect.",
+            );
+        }
+        112..=117 => {
+            set(w, 118, SWATCHES[(id - 112) as usize]);
+        }
+        111 | 119 | 120 => ED.with_borrow_mut(|e| {
+            e.zoom_to(match id {
+                111 => e.zoom - 50,
+                119 => e.zoom + 50,
+                _ => 100,
+            })
+        }),
+        121 => ED.with_borrow_mut(|e| {
+            if let Some(t) = e.paused.take() {
+                e.start = std::time::Instant::now() - std::time::Duration::from_secs_f32(t);
+            } else {
+                e.paused = Some(e.time());
+            }
+        }),
+        122 | 129 => ED.with_borrow_mut(|e| {
+            e.history(id == 129);
+            e.recall();
+        }),
+        130 => ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            e.layer_mut().visible = !e.layer().visible;
+        }),
+        131 => ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            if e.doc.layers.len() > 1 {
+                e.doc.layers.remove(e.doc.active);
+                e.doc.active = 0;
+            } else {
+                e.layer_mut().colors.fill(None);
+            }
+            e.recall();
+        }),
+        132 => ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            e.assign(None);
+            e.recall();
+        }),
+        133..=140 => {
+            set(
+                w,
+                10,
+                "Highlighted keys belong to this layer. Clear selected removes them from this effect.",
+            );
+            ED.with_borrow_mut(|e| {
+                let i = (id - 133) as usize;
+                if i < e.doc.layers.len() {
+                    e.doc.active = i;
+                    e.recall();
                 }
-            }
-            COLORS.set(c);
-            sync(w);
+            });
         }
-        122 => {
-            if let Some(old) = PREVIOUS.take() {
-                COLORS.set(old);
+        141 | 142 => ED.with_borrow_mut(|e| {
+            let i = e.doc.active;
+            let j = if id == 141 {
+                i.saturating_sub(1)
+            } else {
+                (i + 1).min(e.doc.layers.len() - 1)
+            };
+            if i != j {
+                e.checkpoint();
+                e.doc.layers.swap(i, j);
+                e.doc.active = j;
+                e.recall();
             }
-            sync(w);
+        }),
+        143 => ED.with_borrow_mut(|e| {
+            if e.count() > 0 {
+                e.checkpoint();
+                e.assign(Some(0xffffff));
+            }
+        }),
+        144 | 145 => ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            let layer = e.layer_mut();
+            layer.angle = (layer.angle + if id == 144 { 345 } else { 15 }) % 360;
+        }),
+        146 | 147 => ED.with_borrow_mut(|e| {
+            e.checkpoint();
+            let layer = e.layer_mut();
+            layer.width = if id == 146 {
+                layer.width.saturating_sub(10).max(10)
+            } else {
+                (layer.width + 10).min(400)
+            };
+        }),
+        124 => {
+            stop(w);
+            load_menu(w)?;
         }
-        124 => load_menu(w)?,
         125 => {
             validate(w)?;
-            scenes::save(field(w, 123).trim(), COLORS.get())?;
-            set(w, 10, "Scene saved locally. No device settings changed.");
+            ED.with_borrow(|e| scenes::save(field(w, 123).trim(), &e.doc.layers))?;
+            set(w, 10, "Scene saved locally.");
         }
         126 => {
             let name = field(w, 123);
@@ -350,16 +642,27 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
                 );
             }
         }
+        148 => {
+            if live() {
+                stop(w);
+            } else if ED.with_borrow(|e| e.animated() && e.paused.is_none()) {
+                begin(w)?;
+            }
+        }
         127 => {
+            stop(w);
             validate(w)?;
-            let colors = COLORS.get();
-            let result = peripheral::apply_scene(colors)?;
+            let colors = ED.with_borrow(Editor::frame);
+            let result = peripheral::apply_pixels(&colors)?;
             if result.blade {
-                keep_lit::applied(w, colors[3] != [0; 3]);
+                keep_lit::applied(w, colors[216..].iter().any(|v| *v != 0));
             }
             set(w, 10, &result.message);
         }
         _ => {}
+    }
+    if advanced() {
+        sync(w);
     }
     Ok(())
 }
@@ -376,46 +679,7 @@ pub fn paint(dc: HDC) {
         let n = ONLINE.get().into_iter().filter(|b| *b).count();
         label(dc, 152, 82, 15, MUTED, &format!("{n} connected"));
     } else {
-        label(dc, 22, 69, 24, WHITE, "Lighting studio");
-        label(dc, 220, 79, 14, MUTED, "Static scene    /    12 zones");
-        for (i, t) in TARGETS[..4].iter().enumerate() {
-            let (x, y) = origin(i);
-            card(dc, x, y, 318, 226);
-            picture(dc, i, x + 5, y + 2, COLORS.get()[i]);
-            label(dc, x + 179, y + 15, 16, WHITE, t.name);
-            label(
-                dc,
-                x + 179,
-                y + 35,
-                12,
-                if ONLINE.get()[i] { GREEN } else { MUTED },
-                if ONLINE.get()[i] {
-                    "Connected"
-                } else {
-                    "Offline"
-                },
-            );
-        }
-        card(dc, 678, 116, 292, 463);
-        let n = ZONE.get();
-        if SELECTED.get().count_ones() > 1 {
-            label(
-                dc,
-                700,
-                136,
-                19,
-                WHITE,
-                &format!("{} zones selected", SELECTED.get().count_ones()),
-            );
-            label(dc, 700, 171, 13, GREEN, "MULTI-SELECT");
-        } else {
-            label(dc, 700, 136, 19, WHITE, TARGETS[n / 3].name);
-            label(dc, 700, 171, 13, GREEN, TARGETS[n / 3].zones[n % 3]);
-        }
-        rounded(dc, 700, 202, 246, 36, 8, INPUT);
-        block(dc, 700, 399, 246, 1, LINE);
-        label(dc, 700, 404, 13, MUTED, "Scene name");
-        rounded(dc, 700, 424, 246, 35, 8, INPUT);
+        editor_paint(dc);
     }
     block(dc, 0, 598, 1000, 1, LINE);
     icon(dc, 18, 617, 16, MUTED, "\u{e946}");
@@ -458,45 +722,10 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
             );
             icon(dc, 425, 101, 18, GREEN, "\u{e76c}");
         }
-        100..=111 => {
-            let i = (id - 100) as usize;
-            fill(dc, r, PANEL);
-            rounded(
-                dc,
-                0,
-                0,
-                r.right,
-                r.bottom,
-                8,
-                if selected(i) { GREEN } else { INPUT },
-            );
-            rounded(
-                dc,
-                1,
-                1,
-                r.right - 2,
-                r.bottom - 2,
-                7,
-                if selected(i) { TINT } else { INPUT },
-            );
-            rounded(dc, 9, 12, 16, 16, 5, COLORS.get()[i / 3][i % 3]);
-            label(dc, 32, 11, 13, WHITE, TARGETS[i / 3].zones[i % 3]);
-        }
-        112..=117 => {
-            fill(dc, r, PANEL);
-            rounded(
-                dc,
-                2,
-                2,
-                36,
-                36,
-                9,
-                rgb(SWATCHES[(id - 112) as usize]).unwrap(),
-            );
-        }
+        _ if studio_button(dc, id, r, item.itemState & 1 != 0) => {}
         _ => return false,
     }
-    if item.itemState & 17 != 0 {
+    if item.itemState & 16 != 0 {
         unsafe {
             DrawFocusRect(dc, &r);
         }
@@ -504,21 +733,276 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
     true
 }
 
-#[test]
-fn preview_zones_match_device_layouts() {
-    for (i, points) in [
-        [(85, 40), (85, 155), (18, 135)],
-        [(30, 70), (40, 121), (80, 152)],
-        [(8, 90), (70, 166), (163, 80)],
-        [(20, 142), (86, 145), (142, 151)],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let (x, y) = origin(i);
-        for (zone, (dx, dy)) in points.into_iter().enumerate() {
-            assert_eq!(hit(x + 5 + dx, y + 2 + dy), Some(i * 3 + zone));
+fn editor_paint(dc: HDC) {
+    ED.with_borrow(|e| {
+        block(dc, 0, 55, 1000, 541, PANEL);
+        block(dc, 0, 55, 1000, 39, SIDEBAR);
+        block(dc, 180, 94, 620, 42, SIDEBAR);
+        label(dc, 448, 65, 14, GREEN, "LIGHTING STUDIO");
+        label(dc, 12, 98, 12, MUTED, "DEVICES");
+        label(dc, 12, 230, 12, MUTED, "EFFECT LAYERS");
+        label(dc, 12, 454, 12, MUTED, "ADD EFFECT");
+        for y in [225, 449] {
+            block(dc, 0, y, 180, 1, INPUT);
         }
+        label(dc, 664, 106, 14, WHITE, &format!("{}%", e.zoom));
+        let layer = e.layer();
+        let color = if e.count() > 0 { WHITE } else { MUTED };
+        label(dc, 815, 105, 18, GREEN, EFFECTS[layer.effect]);
+        label(dc, 815, 140, 14, MUTED, &format!("{} selected", e.count()));
+        label(dc, 815, 175, 12, color, "COLOR");
+        let sw = e
+            .selected
+            .iter()
+            .position(|v| *v)
+            .and_then(|i| layer.colors[i])
+            .unwrap_or(INPUT);
+        rounded(dc, 925, 171, 59, 21, 4, sw);
+        for i in 0..170 {
+            block(
+                dc,
+                815 + i,
+                293,
+                1,
+                18,
+                if e.count() > 0 {
+                    hue(i as f32 / 170.)
+                } else {
+                    INPUT
+                },
+            );
+        }
+        label(dc, 815, 342, 12, MUTED, "PROPERTIES");
+        if layer.effect != 0 {
+            label(
+                dc,
+                815,
+                370,
+                14,
+                WHITE,
+                &format!("Speed     {}", layer.speed),
+            );
+            rounded(dc, 815, 404, 170, 4, 2, INPUT);
+            rounded(dc, 815, 404, (layer.speed * 169 / 100) as i32, 4, 2, GREEN);
+            rounded(
+                dc,
+                809 + (layer.speed * 169 / 100) as i32,
+                400,
+                12,
+                12,
+                6,
+                GREEN,
+            );
+        } else {
+            label(dc, 815, 372, 14, MUTED, "Steady color");
+        }
+        if layer.effect == 2 {
+            label(dc, 815, 423, 13, WHITE, &format!("Width  {}%", layer.width));
+            label(
+                dc,
+                906,
+                423,
+                13,
+                WHITE,
+                &format!("Angle  {}\u{b0}", layer.angle),
+            );
+        }
+        label(dc, 815, 513, 12, MUTED, "CONNECTED DEVICES");
+        canvas::paint(dc, &e.frame(), &e.selected, e.zoom, e.pan);
+        if let Some(Drag::Box(a, b, _)) = e.drag {
+            let r = RECT {
+                left: a.0.min(b.0).max(180),
+                top: a.1.min(b.1).max(136),
+                right: a.0.max(b.0).min(799),
+                bottom: a.1.max(b.1).min(595),
+            };
+            unsafe {
+                DrawFocusRect(dc, &r);
+            }
+        }
+    });
+}
+fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
+    if !matches!(id,100..=103|105..=110|112..=117|133..=140) {
+        return false;
     }
-    assert_eq!(hit(710, 240), None);
+    fill(dc, r, PANEL);
+    ED.with_borrow(|e| match id {
+        100..=103 => {
+            let i = (id - 100) as usize;
+            let (a, b) = RANGES[i];
+            let yes = e.selected[a..b].iter().any(|v| *v);
+            if yes || pressed {
+                fill(dc, r, TINT);
+            }
+            rounded(
+                dc,
+                5,
+                10,
+                6,
+                6,
+                3,
+                if ONLINE.get()[i] { GREEN } else { MUTED },
+            );
+            label(
+                dc,
+                18,
+                3,
+                14,
+                if yes { GREEN } else { WHITE },
+                TARGETS[i].name,
+            );
+        }
+        105..=110 => {
+            let i = (id - 105) as usize;
+            if pressed {
+                fill(dc, r, TINT);
+            }
+            let c = if e.layer().effect == i { GREEN } else { MUTED };
+            icon(
+                dc,
+                16,
+                6,
+                21,
+                c,
+                [
+                    "\u{e91f}", "\u{e9d9}", "\u{e995}", "\u{e895}", "\u{e7c1}", "\u{e734}",
+                ][i],
+            );
+            label(dc, 7, 32, 12, c, EFFECTS[i]);
+        }
+        112..=117 => rounded(
+            dc,
+            2,
+            2,
+            24,
+            26,
+            5,
+            if e.count() > 0 && e.layer().effect != 4 {
+                rgb(SWATCHES[(id - 112) as usize]).unwrap()
+            } else {
+                INPUT
+            },
+        ),
+        _ => {
+            let i = (id - 133) as usize;
+            if let Some(l) = e.doc.layers.get(i) {
+                if e.doc.active == i {
+                    fill(dc, r, TINT);
+                }
+                let c = if !l.visible {
+                    MUTED
+                } else if e.doc.active == i {
+                    GREEN
+                } else {
+                    WHITE
+                };
+                label(
+                    dc,
+                    6,
+                    1,
+                    13,
+                    c,
+                    &format!("{}   {}", i + 1, EFFECTS[l.effect]),
+                );
+                label(
+                    dc,
+                    127,
+                    1,
+                    13,
+                    c,
+                    &if l.visible {
+                        l.colors.iter().flatten().count().to_string()
+                    } else {
+                        "Off".into()
+                    },
+                );
+            }
+        }
+    });
+    true
+}
+
+// Only one frame may be in flight. The UI drops intermediate frames while
+// Windows is waiting for HID acknowledgements. Never replay a backlog.
+struct Stream {
+    tx: std::sync::mpsc::SyncSender<Vec<u32>>,
+    worker: std::thread::JoinHandle<Result<(), String>>,
+    next: std::time::Instant,
+}
+thread_local! {static STREAM:RefCell<Option<Stream>>=const{RefCell::new(None)};}
+pub fn live() -> bool {
+    STREAM.with_borrow(Option::is_some)
+}
+fn begin(w: HWND) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u32>>(0);
+    let worker = std::thread::Builder::new()
+        .name("studio-output".into())
+        .spawn(move || {
+            while let Ok(colors) = rx.recv() {
+                let result = peripheral::apply_pixels(&colors)?;
+                if ["failed", "rejected", "unconfirmed"]
+                    .iter()
+                    .any(|word| result.message.contains(word))
+                    || !result.message.contains("accepted")
+                {
+                    return Err(result.message);
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    STREAM.set(Some(Stream {
+        tx,
+        worker,
+        next: std::time::Instant::now(),
+    }));
+    set(w, 148, "Stop");
+    set(
+        w,
+        10,
+        "Live output is on. Stop or leave Advanced to end playback.",
+    );
+    Ok(())
+}
+pub fn stop(w: HWND) {
+    if let Some(stream) = STREAM.take() {
+        drop(stream.tx);
+        let result = stream
+            .worker
+            .join()
+            .unwrap_or_else(|_| Err("Output worker stopped.".into()));
+        set(w, 148, "Live");
+        unsafe {
+            EnableWindow(GetDlgItem(w, 127), 1);
+        }
+        set(
+            w,
+            10,
+            result
+                .as_ref()
+                .err()
+                .map(String::as_str)
+                .unwrap_or("Live output stopped. Devices retain the last frame."),
+        );
+    }
+}
+fn send_latest(w: HWND) {
+    let finished = STREAM.with_borrow_mut(|s| {
+        let Some(s) = s else {
+            return false;
+        };
+        if s.worker.is_finished() {
+            return true;
+        }
+        if std::time::Instant::now() >= s.next {
+            let _ = s.tx.try_send(ED.with_borrow(Editor::frame));
+            s.next = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        }
+        false
+    });
+    if finished {
+        stop(w);
+        sync(w);
+    }
 }

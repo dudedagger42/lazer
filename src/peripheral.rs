@@ -171,6 +171,23 @@ fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     frames(pid, colors)
 }
 fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
+    pixel_frames(pid, |index| {
+        let zone = match pid {
+            0x0c00 => index / 5,
+            0x029f => (index % 16) * 3 / 16,
+            0x0226 => match index / 22 {
+                0..=5 => 0,
+                6 | 7 => 1,
+                _ => 2,
+            },
+            _ => unreachable!(),
+        };
+        colors[zone]
+    })
+}
+// Each board's frame layout is identical for Base and Advanced. Only
+// the lookup for a particular LED's color changes between the two views.
+fn pixel_frames(pid: u16, color: impl Fn(usize) -> u32) -> Vec<Packet> {
     let tx = transaction(pid);
     let mut result = Vec::new();
     if pid == 0x0c00 {
@@ -178,7 +195,7 @@ fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
         let mut data = [0; 50];
         data[1] = 14;
         for i in 0..15 {
-            data[2 + 3 * i..5 + 3 * i].copy_from_slice(&colors[i / 5].to_le_bytes()[..3]);
+            data[2 + 3 * i..5 + 3 * i].copy_from_slice(&color(i).to_le_bytes()[..3]);
         }
         result.push(packet(tx, 3, 12, &data));
         result.push(packet(tx, 3, 10, &[5, 0]));
@@ -191,7 +208,7 @@ fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
                 data[..4].copy_from_slice(&[0xff, row, 0, 15]);
                 for col in 0..16 {
                     data[4 + 3 * col..7 + 3 * col]
-                        .copy_from_slice(&colors[col * 3 / 16].to_le_bytes()[..3]);
+                        .copy_from_slice(&color(usize::from(row) * 16 + col).to_le_bytes()[..3]);
                 }
                 result.push(packet(tx, 3, 11, &data));
             }
@@ -199,14 +216,9 @@ fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
             return result;
         }
         for row in 0..9 {
-            let zone = match row {
-                0..=5 => 0,
-                6 | 7 => 1,
-                _ => 2,
-            };
             let mut data = vec![0, 0, row, 0, 21];
-            for _ in 0..22 {
-                data.extend_from_slice(&colors[zone].to_le_bytes()[..3]);
+            for col in 0..22 {
+                data.extend_from_slice(&color(usize::from(row) * 22 + col).to_le_bytes()[..3]);
             }
             result.push(packet(tx, 15, 3, &data));
         }
@@ -287,17 +299,52 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<Applied, String> {
     Ok(result)
 }
 pub fn apply_scene(scene: [[u32; 3]; 4]) -> Result<Applied, String> {
+    apply_group(|i, pid| send(pid, scene[i]))
+}
+
+fn split_pixels(colors: &[u32]) -> Result<[&[u32]; 4], String> {
+    if colors.len() != 312 || colors.iter().any(|&c| c > 0xffffff) {
+        return Err("Expected 312 RGB colors. No changes sent.".into());
+    }
+    Ok([
+        &colors[..3],
+        &colors[3..201],
+        &colors[201..216],
+        &colors[216..],
+    ])
+}
+
+pub fn apply_pixels(colors: &[u32]) -> Result<Applied, String> {
+    let groups = split_pixels(colors)?;
+    apply_group(|i, pid| {
+        let pixels = groups[i];
+        if pid == 0x00ab {
+            return send(pid, [pixels[0], pixels[1], pixels[2]]);
+        }
+        // Keep the existing native solid-color path and rejection fallback.
+        if pixels.iter().all(|&c| c == pixels[0]) {
+            return send(pid, [pixels[0]; 3]);
+        }
+        let d = open(pid)?;
+        identify(&d, transaction(pid))?;
+        upload(&d, &pixel_frames(pid, |index| pixels[index]))
+    })
+}
+
+fn apply_group(
+    write: impl Fn(usize, u16) -> Result<&'static str, String>,
+) -> Result<Applied, String> {
     let devices = crate::devices::scan()?;
     let mut summary = Vec::new();
     let mut blade = false;
-    for (device, colors) in TARGETS[..4].iter().zip(scene) {
+    for (i, device) in TARGETS[..4].iter().enumerate() {
         let status = if !devices
             .iter()
             .any(|d| d.id == format!("1532:{:04x}", device.pid))
         {
             "offline"
         } else {
-            match send(device.pid, colors) {
+            match write(i, device.pid) {
                 Ok(status) => {
                     blade |= device.pid == 0x029f;
                     status
@@ -319,6 +366,32 @@ pub fn apply_scene(scene: [[u32; 3]; 4]) -> Result<Applied, String> {
         blade,
         message: summary.join("  /  "),
     })
+}
+
+#[test]
+fn studio_packets_preserve_each_led() {
+    let colors: Vec<u32> = (0..312).map(|i| 0x321000 + i).collect();
+    let groups = split_pixels(&colors).unwrap();
+    assert_eq!(groups[0], &colors[..3]);
+    for (index, start, pid, rows, cols, offset) in [
+        (1, 3, 0x0226, 9, 22, 14),
+        (2, 201, 0x0c00, 1, 15, 11),
+        (3, 216, 0x029f, 6, 16, 13),
+    ] {
+        let packets = pixel_frames(pid, |i| groups[index][i]);
+        assert_eq!(packets.len(), rows + 1);
+        assert_eq!(packets[rows], frames(pid, [0; 3])[rows]);
+        for (row, p) in packets[..rows].iter().enumerate() {
+            assert_eq!(p[89], crc(p));
+            for col in 0..cols {
+                let c = colors[start + row * cols + col];
+                let n = offset + 3 * col;
+                assert_eq!(&p[n..n + 3], &c.to_le_bytes()[..3]);
+            }
+        }
+    }
+    assert!(split_pixels(&colors[..311]).is_err());
+    assert!(split_pixels(&[0x1000000; 312]).is_err());
 }
 
 #[test]

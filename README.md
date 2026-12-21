@@ -2,14 +2,16 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.8 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
+**0.9 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
 
 ## Lighting studio
 
 - **Base** edits an individual device profile or a shared color arrangement through All supported.
-- **Advanced** previews four devices with three independent zones each. Click the render or zone label. Ctrl-click adds or removes a zone. Use a swatch or type a hex color. Fill device and Fill all copy the current color. Spectrum paints a static palette. Undo reverses the last color change.
-- **Save** writes a named scene to `%LOCALAPPDATA%\Lazer\scenes.json`. Load previews it. **Apply scene** sends the preview to connected supported devices and skips offline devices. Scenes use exact RGB colors. Device cards show preview colors, not hardware readback.
-- The editor currently supports static zone groups. Per-key editing, effect layers and animation are future work.
+- **Advanced** opens a shared canvas for the Blade, Huntsman, Basilisk and Firefly. Add an effect at bottom left, then drag across keys or LEDs. The device list selects whole devices and Quick selections offers groups. Use Ctrl to combine selections. Zoom with + and - and right-drag to pan.
+- Select an existing layer to highlight its assigned LEDs, including after Load. New selections add LEDs to the layer. Clear selected removes the selected LEDs from it. Reorder, hide or delete layers using the controls underneath. The top visible assignment wins. Up to eight layers are supported.
+- Use the right panel for colors and speed. Wave also has width and angle. White on Wave and Wheel selects the rainbow palette. Cycle follows its own palette. Pause freezes the preview.
+- Save stores the layers locally. Legacy three-zone scenes load as a Static layer. Apply frame sends the current preview once. Live streams animated lighting only in Advanced and drops frames when devices are busy. Stop or leave Advanced to end playback. The devices retain the last frame. No lighting output starts on load.
+- Device layouts are approximate. LED addresses, key alignment and live animation speed still need physical verification. Close competing RGB controllers before testing.
 
 ## Power
 

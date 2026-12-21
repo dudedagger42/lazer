@@ -1,8 +1,8 @@
-# First test: 0.8 preview (Windows)
+# First test: 0.9 preview (Windows)
 
-Open **Devices** and check the connected cards. In **Lighting > Advanced**, Ctrl-click zones on different devices and pick a color. Save a scene, change the preview, then load it again. Apply scene is optional and changes live lighting.
+Open **Devices** and check the connected cards. In **Lighting > Advanced**, add Wave, drag across several keys and choose a color. Switch to Static and back to Wave. Check that the same keys are highlighted. Save a scene, change the preview, then load it again. Apply frame and Live are optional and change hardware lighting.
 
-## 0.8 experimental power preview: Blade 16 (2023)
+## 0.9 experimental power preview: Blade 16 (2023)
 
 - Use a Blade 16 (2023), model `RZ09-0483` (`1532:029f`). Treat the fan and charge controls as experimental.
 - Open **Power**, click **Refresh**, and record the status and both cards' displayed state. For a read-only UI check, run `./tests/dashboard.ps1 -BladePower` after building the release executable.
