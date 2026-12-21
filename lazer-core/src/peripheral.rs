@@ -141,7 +141,7 @@ fn lighting_reply(sent: &Packet, reply: &Packet) -> Option<Result<(), String>> {
 }
 // Some firmware never acknowledges frame uploads. Still send the activation
 // after a missing reply, but distinguish missing replies from success.
-pub(crate) fn upload(d: &HidDevice, packets: &[Packet]) -> Result<&'static str, String> {
+pub fn upload(d: &HidDevice, packets: &[Packet]) -> Result<&'static str, String> {
     transfer(d, packets, false)
 }
 
@@ -682,5 +682,4 @@ fn blade_state() {
     }
 }
 
-#[path = "blade.rs"]
 pub mod blade;

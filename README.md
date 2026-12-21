@@ -4,6 +4,11 @@ A small, independent Windows desktop utility for Razer peripherals, written in R
 
 **0.9.1 preview** opens on Devices. Pick a card for device settings. Cooling, battery and display open from the Blade card's Power button.
 
+## Layout
+
+- `lazer-core/` is **Lazer Core**, the compatibility layer: device discovery, HID transport and per-device protocols, with no UI. It is vendored here and built with the app by default.
+- `src/` is the **Lazer Engine**, the app: the window, pages, lighting studio, effects and profiles. It talks to hardware only through Lazer Core.
+
 ## Lighting studio
 
 - **Base** edits an individual device profile or a shared color arrangement through All supported.

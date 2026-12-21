@@ -1,18 +1,16 @@
 #![windows_subsystem = "windows"]
 mod art;
-mod basilisk;
 mod canvas;
-mod devices;
 mod display;
 mod editor;
 mod effect_icons;
 mod keep_lit;
-mod peripheral;
 mod power;
 mod profiles;
 mod scenes;
 mod studio;
 mod window;
+use lazer_core::{basilisk, devices, peripheral};
 use peripheral::{TARGETS, Target};
 
 // The dashboard has a single UI thread. Preserve unsaved edits per target.

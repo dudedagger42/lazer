@@ -73,7 +73,7 @@ fn decode(p: &Report) -> Result<(u16, u16), String> {
 
 // One row of 13 RGB LEDs. The strip occupies the last eleven columns.
 // The HID report ID accounts for the extra byte before the protocol header.
-pub(crate) fn lighting_reports(colors: [u32; 3]) -> [Report; 2] {
+pub fn lighting_reports(colors: [u32; 3]) -> [Report; 2] {
     let mut frame = [0; 91];
     frame[2] = 0x1f;
     frame[6..9].copy_from_slice(&[44, 0x0f, 3]);
