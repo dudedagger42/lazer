@@ -8,11 +8,13 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Create, edit, and delete local profiles with DPI, brightness, and color. Retain saved profiles across app restarts.
 - Check the Windows UI with a supported peripheral, with multiple devices connected, and with no Razer peripherals connected.
 
-## 0.2 · Device support and detection
+## 0.2 preview - DPI controls for Basilisk V3 Pro
 
-- Test representative mice, keyboards, and wireless receivers on Windows. Document limitations by model and connection type.
-- Improve device names and evaluate per-device grouping where Windows exposes multiple HID interfaces for one peripheral.
-- Evaluate device-change notifications and test hot-plugging, sleep, and resume.
+- Support **Read DPI** and **Apply DPI** on the Dashboard for the Basilisk V3 Pro wireless dongle (`1532:00ab`) only.
+- Show the current X and Y DPI values in the status area. Apply the editor's DPI value to both axes after confirmation and verify the volatile change by reading it back. Accept 100 to 30,000 DPI in increments of 50.
+- Refresh device inventory automatically when Windows reports a device change.
+- Keep brightness and color as local profile fields. RGB control remains outside the preview scope.
+- Run the [Windows hardware checklist](FIRST_TEST.md) before expanding device support.
 
 ## 0.3 · Applying profiles on supported devices
 

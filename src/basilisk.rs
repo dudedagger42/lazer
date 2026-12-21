@@ -1,0 +1,154 @@
+//! Razer Basilisk V3 Pro HyperSpeed (1532:00ab). See README for wire references.
+//! Offset zero is the HID report ID. All protocol offsets start one byte later.
+use hidapi::{HidApi, HidDevice};
+use std::{thread::sleep, time::Duration};
+
+type Report = [u8; 91];
+const READ: u8 = 0x85;
+const SET: u8 = 0x05;
+
+fn checksum(packet: &Report) -> u8 {
+    packet[3..89].iter().fold(0, |sum, b| sum ^ b)
+}
+fn request(value: Option<u16>) -> Report {
+    let mut packet = [0; 91];
+    packet[2] = 0x1f;
+    packet[6] = 7;
+    packet[7] = 4;
+    packet[8] = READ;
+    // Argument zero stays zero for volatile (no-store) changes.
+    if let Some(dpi) = value {
+        packet[8] = SET;
+        packet[10..12].copy_from_slice(&dpi.to_be_bytes());
+        packet[12..14].copy_from_slice(&dpi.to_be_bytes());
+    }
+    packet[89] = checksum(&packet);
+    packet
+}
+
+fn matches_reply(p: &Report, cmd: u8) -> bool {
+    p[0] == 0
+        && p[2] == 0x1f
+        && p[3..6] == [0; 3]
+        && p[7] == 4
+        && p[8] == cmd
+        && p[89] == checksum(p)
+}
+
+fn exchange(mouse: &HidDevice, value: Option<u16>) -> Result<Report, String> {
+    let packet = request(value);
+    mouse
+        .send_feature_report(&packet)
+        .map_err(|e| format!("Basilisk request failed: {e}"))?;
+    // Poll only for a reply to this explicit action. Never resend a write.
+    for _ in 0..8 {
+        sleep(Duration::from_millis(15));
+        let mut reply = [0; 91];
+        let count = mouse
+            .get_feature_report(&mut reply)
+            .map_err(|e| format!("Basilisk response failed: {e}"))?;
+        if count != reply.len() || !matches_reply(&reply, packet[8]) {
+            continue;
+        }
+        match reply[1] {
+            0 | 1 => continue,
+            2 => return Ok(reply),
+            4 => return Err("Receiver timed out. Wake the mouse and check wireless mode.".into()),
+            n => return Err(format!("Basilisk rejected the request (status {n}).")),
+        }
+    }
+    Err("No matching DPI response. Wake the mouse and close conflicting device software.".into())
+}
+
+fn decode(p: &Report) -> Result<(u16, u16), String> {
+    let x = u16::from_be_bytes([p[10], p[11]]);
+    let y = u16::from_be_bytes([p[12], p[13]]);
+    if !(100..=30000).contains(&x) || !(100..=30000).contains(&y) {
+        return Err("Invalid DPI response. No further commands sent.".into());
+    }
+    Ok((x, y))
+}
+
+pub struct Basilisk(HidDevice);
+impl Basilisk {
+    pub fn open() -> Result<Self, String> {
+        let api = HidApi::new().map_err(|e| e.to_string())?;
+        let mut candidates = api.device_list().filter(|d| {
+            d.vendor_id() == 0x1532
+                && d.product_id() == 0x00ab
+                && d.interface_number() == 0
+                && d.usage_page() == 1
+                && d.usage() == 2
+        });
+        let info = candidates
+            .next()
+            .ok_or("Connect a Basilisk V3 Pro HyperSpeed receiver (1532:00ab).")?;
+        if candidates.next().is_some() {
+            return Err("Connect just one Basilisk V3 Pro receiver.".into());
+        }
+        info.open_device(&api)
+            .map(Self)
+            .map_err(|e| format!("Cannot open Basilisk: {e}"))
+    }
+    pub fn read(&self) -> Result<(u16, u16), String> {
+        decode(&exchange(&self.0, None)?)
+    }
+    pub fn apply(&self, dpi: u16) -> Result<String, String> {
+        validate(dpi)?;
+        exchange(&self.0, Some(dpi)).map_err(|e| format!("Change unconfirmed. {e}"))?;
+        let (x, y) = self.read().map_err(|e| format!("Change unverified. {e}"))?;
+        if (x, y) != (dpi, dpi) {
+            return Err(format!("Requested {dpi} DPI. Mouse reports X {x}, Y {y}."));
+        }
+        Ok(format!(
+            "Basilisk V3 Pro confirmed {dpi} DPI on both axes. Temporary setting."
+        ))
+    }
+}
+pub fn validate(dpi: u16) -> Result<(), String> {
+    if (100..=30000).contains(&dpi) && dpi.is_multiple_of(50) {
+        Ok(())
+    } else {
+        Err("Use 100 to 30000 DPI in steps of 50.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn volatile_frames() {
+        assert_eq!(request(None)[89], 0x86);
+        let p = request(Some(1600));
+        assert_eq!(&p[6..16], &[7, 4, 5, 0, 6, 64, 6, 64, 0, 0]);
+        assert_eq!(p[89], 6);
+        assert_eq!(decode(&p), Ok((1600, 1600)));
+    }
+    #[test]
+    fn reject_foreign_and_corrupt_frames() {
+        let mut p = request(None);
+        p[1] = 2;
+        assert!(matches_reply(&p, READ));
+        assert!(!matches_reply(&p, SET));
+        assert!(decode(&p).is_err());
+        p[10] = 1;
+        assert!(!matches_reply(&p, READ));
+        p[89] = checksum(&p);
+        p[2] = 0x1e;
+        assert!(!matches_reply(&p, READ));
+    }
+    #[test]
+    fn limits() {
+        for n in [0, 99, 101, 30050] {
+            assert!(validate(n).is_err())
+        }
+        for n in [100, 1600, 30000] {
+            assert!(validate(n).is_ok())
+        }
+    }
+    #[test]
+    #[ignore = "requires a connected Basilisk V3 Pro receiver"]
+    fn live_read() {
+        println!("DPI {:?}", Basilisk::open().unwrap().read().unwrap());
+    }
+}

@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod basilisk;
 mod devices;
 mod profiles;
 use profiles::{Profile, Profiles};
@@ -63,6 +64,43 @@ fn reload(w: HWND) -> Result<(), String> {
 fn command(w: HWND, id: i32) -> Result<(), String> {
     if id == 7 {
         return refresh(w);
+    }
+    if id == 11 || id == 12 {
+        let mouse = basilisk::Basilisk::open()?;
+        let (x, y) = mouse.read()?;
+        if id == 11 {
+            set(
+                w,
+                10,
+                &format!("Basilisk V3 Pro   |   Current DPI   X {x}   Y {y}"),
+            );
+            return Ok(());
+        }
+        let dpi = field(w, 4)
+            .parse::<u16>()
+            .map_err(|_| "Enter a whole number for DPI.")?;
+        basilisk::validate(dpi)?;
+        if (x, y) == (dpi, dpi) {
+            set(w, 10, "Basilisk already uses this DPI. No change sent.");
+            return Ok(());
+        }
+        let prompt = format!(
+            "Basilisk V3 Pro (HyperSpeed)\nCurrent DPI: X {x}, Y {y}\n\nTemporarily set both axes to {dpi} DPI?\nThis changes pointer sensitivity immediately."
+        );
+        if unsafe {
+            MessageBoxW(
+                w,
+                wide(&prompt).as_ptr(),
+                wide("Apply DPI").as_ptr(),
+                MB_YESNO | MB_DEFBUTTON2,
+            )
+        } == IDYES
+        {
+            set(w, 10, &mouse.apply(dpi)?);
+        } else {
+            set(w, 10, "DPI change canceled.");
+        }
+        return Ok(());
     }
     let mut db = Profiles::load()?;
     match id {
@@ -175,7 +213,7 @@ fn paint(w: HWND) {
         }
         label(dc, 26, 22, 30, GREEN, "L A Z E R");
         label(dc, 194, 34, 15, WHITE, "DASHBOARD");
-        label(dc, 700, 34, 14, MUTED, "LOCAL  /  0.1");
+        label(dc, 700, 34, 14, MUTED, "PREVIEW  /  0.2");
         label(dc, 46, 109, 20, WHITE, "Detected models");
         label(dc, 46, 285, 20, WHITE, "Saved profiles");
         label(dc, 410, 112, 26, WHITE, "Profile editor");
@@ -185,7 +223,7 @@ fn paint(w: HWND) {
             153,
             15,
             MUTED,
-            "Local presets only. Hardware control is unavailable.",
+            "Live DPI: Basilisk V3 Pro dongle only. Lighting is local.",
         );
         for (x, y, t) in [
             (410, 197, "PROFILE NAME"),
@@ -250,7 +288,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                         0,
                     );
                 }
-                if ((id == 2 && a >> 16 == 1) || ((7..=9).contains(&id) && a >> 16 == 0))
+                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11 | 12) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -363,6 +401,8 @@ fn main() {
             (5, 620, 285, 184, 32, "75"),
             (6, 410, 352, 220, 36, "#66ED62"),
             (8, 410, 453, 126, 38, "Save profile"),
+            (11, 548, 453, 116, 38, "Read DPI"),
+            (12, 676, 453, 128, 38, "Apply DPI"),
             (
                 10,
                 26,
