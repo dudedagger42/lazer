@@ -26,17 +26,19 @@ fn request(value: Option<u16>) -> Report {
     packet
 }
 
-fn matches_reply(p: &Report, cmd: u8) -> bool {
+fn matches_reply(p: &Report, class: u8, cmd: u8) -> bool {
     p[0] == 0
         && p[2] == 0x1f
         && p[3..6] == [0; 3]
-        && p[7] == 4
+        && p[7] == class
         && p[8] == cmd
         && p[89] == checksum(p)
 }
 
 fn exchange(mouse: &HidDevice, value: Option<u16>) -> Result<Report, String> {
-    let packet = request(value);
+    transact(mouse, request(value))
+}
+fn transact(mouse: &HidDevice, packet: Report) -> Result<Report, String> {
     mouse
         .send_feature_report(&packet)
         .map_err(|e| format!("Basilisk request failed: {e}"))?;
@@ -47,7 +49,7 @@ fn exchange(mouse: &HidDevice, value: Option<u16>) -> Result<Report, String> {
         let count = mouse
             .get_feature_report(&mut reply)
             .map_err(|e| format!("Basilisk response failed: {e}"))?;
-        if count != reply.len() || !matches_reply(&reply, packet[8]) {
+        if count != reply.len() || !matches_reply(&reply, packet[7], packet[8]) {
             continue;
         }
         match reply[1] {
@@ -57,7 +59,7 @@ fn exchange(mouse: &HidDevice, value: Option<u16>) -> Result<Report, String> {
             n => return Err(format!("Basilisk rejected the request (status {n}).")),
         }
     }
-    Err("No matching DPI response. Wake the mouse and close conflicting device software.".into())
+    Err("No matching device response. Wake the mouse and close conflicting device software.".into())
 }
 
 fn decode(p: &Report) -> Result<(u16, u16), String> {
@@ -175,14 +177,14 @@ mod tests {
     fn reject_foreign_and_corrupt_frames() {
         let mut p = request(None);
         p[1] = 2;
-        assert!(matches_reply(&p, READ));
-        assert!(!matches_reply(&p, SET));
+        assert!(matches_reply(&p, 4, READ));
+        assert!(!matches_reply(&p, 4, SET));
         assert!(decode(&p).is_err());
         p[10] = 1;
-        assert!(!matches_reply(&p, READ));
+        assert!(!matches_reply(&p, 4, READ));
         p[89] = checksum(&p);
         p[2] = 0x1e;
-        assert!(!matches_reply(&p, READ));
+        assert!(!matches_reply(&p, 4, READ));
     }
     #[test]
     fn limits() {
@@ -197,5 +199,20 @@ mod tests {
     #[ignore = "requires a connected Basilisk V3 Pro receiver"]
     fn live_read() {
         println!("DPI {:?}", Basilisk::open().unwrap().read().unwrap());
+    }
+}
+
+#[test]
+#[ignore = "read receiver hardware brightness"]
+fn live_brightness() {
+    let mouse = Basilisk::open().unwrap();
+    for (led, name) in [(1, "wheel"), (4, "logo")] {
+        let mut q = [0; 91];
+        q[2] = 0x1f;
+        q[6..11].copy_from_slice(&[3, 15, 0x84, 0, led]);
+        q[89] = checksum(&q);
+        let reply = transact(&mouse.0, q).unwrap();
+        assert_eq!(&reply[9..11], &[0, led]);
+        println!("{name}: {} / 255", reply[11]);
     }
 }

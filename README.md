@@ -2,9 +2,11 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.4 preview** adds three-zone static lighting for the Basilisk V3 Pro HyperSpeed receiver (1532:00ab). Other models are inventory only. DPI writes run immediately on Apply DPI and are checked with a second read.
+**0.4.1 preview** adds three-zone static lighting for the Basilisk V3 Pro HyperSpeed receiver (1532:00ab). Other models are inventory only. DPI writes run immediately on Apply DPI and are checked with a second read.
 
 ### Lighting
+
+New presets start in Vivid at 100%. Vivid raises the strongest nonzero channel to full intensity and squares the relative levels of the other channels before brightness scaling. This can change hues and make dark colors bright. Black stays off. Exact at 100% sends the original RGB bytes. Older profiles use Exact and retain their saved brightness until edited and saved again.
 
 Select the wheel, logo or underglow field and type a hex color or choose a swatch. Copy to all uses the last selected color. Brightness scales the RGB values for all three groups. The eleven perimeter LEDs share the underglow color.
 

@@ -86,6 +86,10 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             );
             return Ok(());
         }
+        32 | 33 => {
+            set_mode(w, id == 33);
+            return Ok(());
+        }
         31 => {
             let color = field(w, active_zone(w));
             rgb(&color).ok_or("Enter a color in #RRGGBB format.")?;
@@ -161,6 +165,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             } else {
                 set(w, 3, &p.name);
                 set(w, 4, &p.dpi.to_string());
+                set_mode(w, p.vivid);
                 set(w, 5, &p.brightness.to_string());
                 set(w, 6, &p.color);
                 set(w, 28, p.wheel.as_deref().unwrap_or(&p.color));
@@ -182,6 +187,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "Enter brightness from 0 to 100.")?,
                 color: field(w, 6),
+                vivid: vivid(w),
                 wheel: (field(w, 28) != field(w, 6)).then(|| field(w, 28)),
                 logo: (field(w, 29) != field(w, 6)).then(|| field(w, 29)),
             };
@@ -241,12 +247,13 @@ fn tab(w: HWND, light: bool) {
         SetWindowLongPtrW(
             w,
             GWLP_USERDATA,
-            ((active_zone(w) as isize) << 1) | light as isize,
+            ((active_zone(w) as isize) << 1) | light as isize | ((vivid(w) as isize) << 8),
         );
         for id in [
             4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+            32, 33,
         ] {
-            let visible = matches!(id, 5 | 6 | 20..=25 | 28..=31) == light;
+            let visible = matches!(id, 5 | 6 | 20..=25 | 28..=33) == light;
             ShowWindow(GetDlgItem(w, id), if visible { SW_SHOWNA } else { SW_HIDE });
         }
         RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -266,8 +273,39 @@ fn block(dc: HDC, x: i32, y: i32, width: i32, height: i32, c: u32) {
 }
 const ZONES: [i32; 3] = [28, 29, 6];
 fn active_zone(w: HWND) -> i32 {
-    let id = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) >> 1 } as i32;
+    let id = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) >> 1 & 127 } as i32;
     if ZONES.contains(&id) { id } else { 6 }
+}
+fn vivid(w: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) & 256 != 0 }
+}
+fn set_mode(w: HWND, on: bool) {
+    unsafe {
+        let state = GetWindowLongPtrW(w, GWLP_USERDATA);
+        SetWindowLongPtrW(w, GWLP_USERDATA, (state & !256) | ((on as isize) << 8));
+        RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+}
+// Boost the strongest channel, then reduce weaker channels relative to
+// that peak. Equal channels stay equal and black stays off.
+fn boost(c: u32) -> u32 {
+    let channels = [0, 8, 16].map(|n| (c >> n) & 255);
+    let peak = channels.into_iter().max().unwrap();
+    if peak == 0 {
+        return 0;
+    }
+    channels.into_iter().enumerate().fold(0, |out, (i, v)| {
+        let value = (255 * v * v + peak * peak / 2) / (peak * peak);
+        out | (value << (8 * i))
+    })
+}
+#[test]
+fn vivid_preserves_black_and_primary_hues() {
+    assert_eq!(boost(0), 0);
+    assert_eq!(boost(0x00ff00), 0x00ff00);
+    assert_eq!(boost(0x804000), 0xff4000);
+    assert_eq!(boost(0xcccccc), 0xffffff);
+    assert_eq!(dim(boost(0xff22aa), 0), 0);
 }
 fn dim(c: u32, amount: u32) -> u32 {
     [0, 8, 16]
@@ -282,10 +320,8 @@ fn zone_colors(w: HWND) -> Result<[u32; 3], String> {
         .ok_or("Enter brightness from 0 to 100.")?;
     let mut colors = [0; 3];
     for (i, id) in ZONES.into_iter().enumerate() {
-        colors[i] = dim(
-            rgb(&field(w, id)).ok_or("Use #RRGGBB for every lighting zone.")?,
-            amount,
-        );
+        let c = rgb(&field(w, id)).ok_or("Use #RRGGBB for every lighting zone.")?;
+        colors[i] = dim(if vivid(w) { boost(c) } else { c }, amount);
     }
     Ok(colors)
 }
@@ -303,7 +339,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.4");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.4.1");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, "Basilisk V3 Pro");
@@ -352,7 +388,11 @@ fn paint(w: HWND) {
                 409,
                 13,
                 MUTED,
-                "Experimental   /   Check colors on the mouse after applying.",
+                if vivid(w) {
+                    "Vivid boosts saturation. Use brightness to set intensity."
+                } else {
+                    "Exact preserves the entered RGB values at 100%."
+                },
             );
         } else {
             label(dc, 524, 175, 20, GREEN, "SENSITIVITY");
@@ -433,7 +473,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14);
-    let chosen = if nav {
+    let chosen = if matches!(id, 32 | 33) {
+        (id == 33) == vivid(w)
+    } else if nav {
         (id == 14) == lighting(w)
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
@@ -517,7 +559,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     SetWindowLongPtrW(
                         w,
                         GWLP_USERDATA,
-                        ((id as isize) << 1) | lighting(w) as isize,
+                        ((id as isize) << 1) | lighting(w) as isize | ((vivid(w) as isize) << 8),
                     );
                 }
                 if focus || (matches!(id, 4..=6 | 28 | 29) && a >> 16 == EN_CHANGE as usize) {
@@ -538,7 +580,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                         }
                     }
                 }
-                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=31) && a >> 16 == 0))
+                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=33) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -632,7 +674,9 @@ fn main() {
             (4, 574, 253, 108, 32, "1600"),
             (26, 524, 250, 40, 36, "-"),
             (27, 692, 250, 40, 36, "+"),
-            (5, 524, 374, 112, 28, "75"),
+            (5, 524, 374, 112, 28, "100"),
+            (32, 758, 160, 88, 34, "Exact"),
+            (33, 852, 160, 90, 34, "Vivid"),
             (28, 524, 226, 130, 30, "#66ED62"),
             (29, 668, 226, 130, 30, "#66ED62"),
             (31, 661, 364, 116, 38, "Copy to all"),
@@ -709,6 +753,7 @@ fn main() {
                 );
             }
         }
+        set_mode(w, true);
         tab(w, false);
         for result in [refresh(w), reload(w)] {
             if let Err(e) = result {

@@ -14,6 +14,8 @@ pub struct Profile {
     pub wheel: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vivid: bool,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -216,6 +218,7 @@ mod tests {
             color: "#12aBcF".into(),
             wheel: None,
             logo: None,
+            vivid: false,
         }
     }
 
@@ -287,6 +290,7 @@ mod tests {
         let mut item = profile("Lighting");
         item.wheel = Some("#123456".into());
         item.logo = Some("#ABCDEF".into());
+        item.vivid = true;
         profiles.save(item.clone()).unwrap();
         let loaded = Profiles::load_from(path.clone()).unwrap();
         assert_eq!(loaded.items()[0], item);
