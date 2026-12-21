@@ -2,6 +2,8 @@
 mod art;
 mod canvas;
 mod device_art;
+mod settings;
+use settings::{green, tint};
 mod display;
 mod editor;
 mod effect_icons;
@@ -87,7 +89,6 @@ use windows_sys::Win32::{
     UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
 };
 
-const GREEN: u32 = 0x97eb65;
 const PANEL: u32 = 0x24201e;
 const INPUT: u32 = 0x37312e;
 const WHITE: u32 = 0xfaf7f5;
@@ -146,6 +147,11 @@ fn refresh(w: HWND) -> Result<(), String> {
     studio::connected(w, online);
     Ok(())
 }
+fn redraw(w: HWND) {
+    unsafe {
+        RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+}
 fn reload(w: HWND) -> Result<(), String> {
     let db = Profiles::load()?;
     list(w, 2, LB_RESETCONTENT, "");
@@ -159,6 +165,9 @@ fn reload(w: HWND) -> Result<(), String> {
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
+    if matches!(id, 13 | 14) {
+        settings::hide(w);
+    }
     if id == 13 || id >= 90 {
         return studio::command(w, id);
     }
@@ -364,7 +373,6 @@ fn fill(dc: HDC, r: RECT, c: u32) {
     }
 }
 const LINE: u32 = 0x322e2a;
-const TINT: u32 = 0x2c3921;
 
 fn rounded(dc: HDC, x: i32, y: i32, width: i32, height: i32, radius: i32, color: u32) {
     unsafe {
@@ -555,13 +563,18 @@ fn paint(w: HWND) {
         block(dc, 0, 54, width, 1, LINE);
         art::logo(dc, 25, 17);
         label(dc, 71, 11, 22, WHITE, "Lazer");
-        icon(dc, 876 + dx, 20, 14, MUTED, "\u{e72e}");
-        label(dc, 898 + dx, 17, 14, MUTED, "Local only");
+        icon(dc, 866 + dx, 20, 14, MUTED, "\u{e72e}");
+        label(dc, 888 + dx, 17, 14, MUTED, "Local only");
         block(dc, 0, 598 + dy, width, 50, BG);
         block(dc, 0, 598 + dy, width, 1, LINE);
         icon(dc, 18, 617 + dy, 16, MUTED, "\u{e946}");
         if power::visible() {
             power::paint(dc);
+            EndPaint(w, &ps);
+            return;
+        }
+        if settings::visible() {
+            settings::paint(dc);
             EndPaint(w, &ps);
             return;
         }
@@ -637,7 +650,7 @@ fn paint(w: HWND) {
                 let x = 524 + i as i32 * 144;
                 if solid() {
                     if i == 2 {
-                        label(dc, x, 204, 13, GREEN, "ALL ZONES");
+                        label(dc, x, 204, 13, green(), "ALL ZONES");
                     }
                     rounded(dc, x + 6, 257, 118, 3, 1, colors[i]);
                     continue;
@@ -648,7 +661,7 @@ fn paint(w: HWND) {
                     204,
                     13,
                     if ZONES[i] == active_zone(w) {
-                        GREEN
+                        green()
                     } else {
                         MUTED
                     },
@@ -765,9 +778,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
             pressed
         };
         if active {
-            rounded(dc, 0, r.top + 2, r.right, r.bottom - r.top - 4, 10, TINT);
+            rounded(dc, 0, r.top + 2, r.right, r.bottom - r.top - 4, 10, tint());
         }
-        let color = if active { GREEN } else { MUTED };
+        let color = if active { green() } else { MUTED };
         if id == 2 {
             icon(dc, 10, r.top + 10, 15, color, "\u{e8b7}");
             label(dc, 35, r.top + 6, 15, WHITE, &name);
@@ -794,12 +807,17 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         focus_mark(dc, item);
         return;
     }
+    if settings::draw(dc, id as i32, r, pressed) {
+        return;
+    }
     if studio::draw(item) {
         return;
     }
     let text = field(w, id as i32);
-    let nav = matches!(id, 13 | 14);
-    let chosen = if id == 90 {
+    let nav = matches!(id, 13 | 14 | 162);
+    let chosen = if (150..=163).contains(&id) {
+        settings::chosen(id as i32)
+    } else if id == 90 {
         !studio::advanced()
     } else if id == 91 {
         studio::advanced()
@@ -814,15 +832,17 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else if matches!(id, 32 | 33) {
         (id == 33) == vivid(w)
     } else if nav {
-        (id == 14) == (!power::visible() && !studio::home() && (studio::advanced() || lighting(w)))
+        !settings::visible()
+            && (id == 14)
+                == (!power::visible() && !studio::home() && (studio::advanced() || lighting(w)))
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
     };
     let disabled = item.itemState & 4 != 0;
     let primary = !disabled && matches!(id, 12 | 30 | 44 | 53 | 66 | 127);
-    let swatch = (20..=25).contains(&id);
+    let swatch = (20..=25).contains(&id) || (152..=157).contains(&id);
     let surface = match id {
-        7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 => SIDEBAR,
+        7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 | 150 | 162 => SIDEBAR,
         34 | 38 | 40 | 41 | 54..=56 | 96 | 97 | 128 => BG,
         _ => PANEL,
     };
@@ -830,7 +850,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     let width = r.right;
     let height = r.bottom;
     if matches!(id, 68 | 76) {
-        rounded(dc, 1, 1, 53, 28, 14, if chosen { GREEN } else { INPUT });
+        rounded(dc, 1, 1, 53, 28, 14, if chosen { green() } else { INPUT });
         rounded(
             dc,
             if chosen { 28 } else { 5 },
@@ -844,7 +864,12 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         return;
     }
     if swatch {
-        if text.eq_ignore_ascii_case(&field(w, active_zone(w))) || pressed {
+        let marked = if id >= 152 {
+            chosen
+        } else {
+            text.eq_ignore_ascii_case(&field(w, active_zone(w)))
+        };
+        if marked || pressed {
             rounded(dc, 0, 0, width, height, 12, WHITE);
             rounded(dc, 2, 2, width - 4, height - 4, 10, PANEL);
         }
@@ -852,15 +877,15 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else {
         if nav {
             if chosen || pressed {
-                rounded(dc, 6, 9, width - 12, 36, 10, TINT);
+                rounded(dc, 6, 9, width - 12, 36, 10, tint());
             }
         } else {
             let bg = if pressed {
-                0x639d50
+                settings::shade(0.66)
             } else if primary {
-                GREEN
+                green()
             } else if chosen {
-                TINT
+                tint()
             } else {
                 INPUT
             };
@@ -871,7 +896,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
                 width,
                 height,
                 9,
-                if chosen { 0x527d43 } else { bg },
+                if chosen { settings::shade(0.5) } else { bg },
             );
             rounded(dc, 1, 1, width - 2, height - 2, 8, bg);
         }
@@ -888,7 +913,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
                 width / 2 - 14,
                 16,
                 28,
-                if chosen { GREEN } else { MUTED },
+                if chosen { green() } else { MUTED },
                 glyph,
             );
             rect.top = 39;
@@ -903,7 +928,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
                 } else if primary {
                     BG
                 } else if chosen {
-                    GREEN
+                    green()
                 } else if nav {
                     MUTED
                 } else {
@@ -1041,6 +1066,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = (a & 65535) as i32;
+                if let Some(result) = settings::command(w, id, (a >> 16) as u32) {
+                    if let Err(e) = result {
+                        set(w, 10, &e);
+                    }
+                    return 0;
+                }
                 if id == 118 && a >> 16 == EN_CHANGE as usize {
                     studio::edit(w);
                 }
@@ -1095,9 +1126,22 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 // Fill the exact physical bounds first. DPI rounding can otherwise
                 // leave a one-pixel strip of the native button background.
                 let bg = match item.CtlID {
-                    1 | 2 | 7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 => {
-                        SIDEBAR
-                    }
+                    1
+                    | 2
+                    | 7
+                    | 9
+                    | 13
+                    | 14
+                    | 90
+                    | 91
+                    | 104
+                    | 111
+                    | 119..=122
+                    | 124..=126
+                    | 129
+                    | 150
+                    | 162 => SIDEBAR,
+                    163 => tint(),
                     34 | 38 | 40 | 41 | 54..=56 | 92..=97 => BG,
                     _ => PANEL,
                 };
@@ -1267,6 +1311,7 @@ fn main() {
         .into_iter()
         .chain(display::CONTROLS.iter().copied())
         .chain(studio::controls())
+        .chain(settings::controls())
         {
             let (kind, flags) = match id {
                 1 => (
@@ -1281,7 +1326,7 @@ fn main() {
                         | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED)
                             as u32,
                 ),
-                3..=6 | 28 | 29 | 118 | 123 => ("EDIT", ES_AUTOHSCROLL as u32),
+                3..=6 | 28 | 29 | 118 | 123 | 151 => ("EDIT", ES_AUTOHSCROLL as u32),
                 10 => ("STATIC", 0),
                 _ => ("BUTTON", BS_OWNERDRAW as u32),
             };
@@ -1324,6 +1369,7 @@ fn main() {
             }
         }
         window::resize(w);
+        settings::init(w);
         keep_lit::init(w);
         set_mode(w, true);
         tab(w, false);

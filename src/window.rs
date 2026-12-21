@@ -82,48 +82,52 @@ pub fn grid_height() -> i32 {
 fn place(id: i32, mut r: RECT) -> RECT {
     let (dx, dy) = extra();
     // (move right, grow wider, move down, grow taller)
-    let (x, w, y, h) = match id {
-        // Header, status bar and the Lighting studio.
-        13 | 14 => (dx / 2, 0, 0, 0),
-        90 | 91 => (dx, 0, 0, 0),
-        10 => (0, dx, dy, 0),
-        105..=110 | 130 | 131 | 141 | 142 => (0, 0, dy, 0),
-        127 | 148 => (dx, 0, dy, 0),
-        111..=120 | 125 | 126 | 132 | 143..=147 => (dx, 0, 0, 0),
-        100..=104 | 121..=124 | 129 | 133..=140 => (0, 0, 0, 0),
-        // Base page sidebar stays on the left edge, full height.
-        1 | 7 => (0, 0, 0, 0),
-        2 => (0, 0, 0, dy),
-        9 => (0, 0, dy, 0),
-        // Device cards fill the window in a 2 x 2 grid.
-        92..=95 => {
-            let (ox, ex, oy) = spread(GRID);
-            let (col, row) = ((id - 92) % 2, (id - 92) / 2);
-            let eh = grid_height();
-            (ox + col * ex / 2, ex / 2, oy + row * eh / 2, eh / 2)
-        }
-        96 => {
-            let (ox, ex, oy) = spread(GRID);
-            (ox + ex, 0, oy, 0)
-        }
-        // Blade power pages.
-        41..=45 | 53..=77 => {
-            let (ox, ex, oy) = spread(POWER);
-            match id {
-                41 | 44 | 53 | 74..=76 => (ox + ex, 0, oy, 0),
-                66 | 42 | 43 | 77 => (ox + ex / 2, 0, oy, 0),
-                59..=61 => (ox + (id - 59) * ex / 6, ex / 6, oy, 0),
-                62..=65 => (ox + (id - 62) * ex / 8, ex / 8, oy, 0),
-                _ => (ox, 0, oy, 0),
+    let (x, w, y, h) = if let Some(m) = crate::settings::place(id) {
+        m
+    } else {
+        match id {
+            // Header, status bar and the Lighting studio.
+            13 | 14 => (dx / 2, 0, 0, 0),
+            90 | 91 => (dx, 0, 0, 0),
+            10 => (0, dx, dy, 0),
+            105..=110 | 130 | 131 | 141 | 142 => (0, 0, dy, 0),
+            127 | 148 => (dx, 0, dy, 0),
+            111..=120 | 125 | 126 | 132 | 143..=147 => (dx, 0, 0, 0),
+            100..=104 | 121..=124 | 129 | 133..=140 => (0, 0, 0, 0),
+            // Base page sidebar stays on the left edge, full height.
+            1 | 7 => (0, 0, 0, 0),
+            2 => (0, 0, 0, dy),
+            9 => (0, 0, dy, 0),
+            // Device cards fill the window in a 2 x 2 grid.
+            92..=95 => {
+                let (ox, ex, oy) = spread(GRID);
+                let (col, row) = ((id - 92) % 2, (id - 92) / 2);
+                let eh = grid_height();
+                (ox + col * ex / 2, ex / 2, oy + row * eh / 2, eh / 2)
             }
-        }
-        // Base page content: the name field widens, the rest keeps to the
-        // right of the widened device picture.
-        _ => {
-            let (ox, ex, oy) = spread(BASE);
-            match id {
-                3 => (ox, ex, oy, 0),
-                _ => (ox + ex, 0, oy, 0),
+            96 => {
+                let (ox, ex, oy) = spread(GRID);
+                (ox + ex, 0, oy, 0)
+            }
+            // Blade power pages.
+            41..=45 | 53..=77 => {
+                let (ox, ex, oy) = spread(POWER);
+                match id {
+                    41 | 44 | 53 | 74..=76 => (ox + ex, 0, oy, 0),
+                    66 | 42 | 43 | 77 => (ox + ex / 2, 0, oy, 0),
+                    59..=61 => (ox + (id - 59) * ex / 6, ex / 6, oy, 0),
+                    62..=65 => (ox + (id - 62) * ex / 8, ex / 8, oy, 0),
+                    _ => (ox, 0, oy, 0),
+                }
+            }
+            // Base page content: the name field widens, the rest keeps to the
+            // right of the widened device picture.
+            _ => {
+                let (ox, ex, oy) = spread(BASE);
+                match id {
+                    3 => (ox, ex, oy, 0),
+                    _ => (ox + ex, 0, oy, 0),
+                }
             }
         }
     };
@@ -255,7 +259,7 @@ pub fn resize(w: HWND) {
                         l.px(if id == 1 { 54 } else { 36 }) as isize,
                     );
                 }
-                if matches!(id, 3..=6 | 10 | 28 | 29 | 118 | 123) && !font.is_null() {
+                if matches!(id, 3..=6 | 10 | 28 | 29 | 118 | 123 | 151) && !font.is_null() {
                     SendMessageW(child, WM_SETFONT, font as usize, 0);
                     if id != 10 {
                         SendMessageW(

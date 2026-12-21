@@ -99,7 +99,7 @@ fn check_layers(layers: &[Layer]) -> Result<()> {
     Ok(())
 }
 
-fn read(path: &Path) -> Result<Library> {
+pub(crate) fn read(path: &Path) -> Result<Library> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Library::new()),

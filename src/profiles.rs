@@ -34,7 +34,7 @@ impl Profiles {
         Self::load_from(profile_path()?)
     }
 
-    fn load_from(path: PathBuf) -> Result<Self, String> {
+    pub(crate) fn load_from(path: PathBuf) -> Result<Self, String> {
         match fs::read(&path) {
             Ok(bytes) => {
                 let profiles: Self = serde_json::from_slice(&bytes)

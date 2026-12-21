@@ -100,6 +100,7 @@ pub fn controls() -> Vec<Control> {
 pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
     HOME.set(devices);
     ADV.set(advanced);
+    crate::settings::devices_shown(w, devices);
     if advanced || base {
         LAST_ADV.set(advanced);
     }
@@ -724,6 +725,7 @@ pub fn paint(dc: HDC) {
         label(dc, 26, 74, 24, WHITE, "Devices");
         let n = ONLINE.get().into_iter().filter(|b| *b).count();
         label(dc, 152, 82, 15, MUTED, &format!("{n} connected"));
+        crate::settings::paint_notice(dc, window::spread(window::GRID).1);
     } else {
         editor_paint(dc);
     }
@@ -740,7 +742,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
             // The device photo takes the left of the card and grows with it;
             // the text keeps its size and sits to the right of the picture.
             let my = (r.bottom - 224) / 2;
-            icon(dc, r.right - 43, 101 + my, 18, GREEN, "\u{e76c}");
+            icon(dc, r.right - 43, 101 + my, 18, green(), "\u{e76c}");
             let pw = (r.right - 290).max(150);
             let frame = ED.with_borrow(Editor::frame);
             crate::device_art::draw(dc, i, [14, 10, pw, r.bottom - 20], &frame, crate::PANEL);
@@ -765,7 +767,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 204,
                 139,
                 15,
-                if ONLINE.get()[i] { GREEN } else { MUTED },
+                if ONLINE.get()[i] { green() } else { MUTED },
                 if ONLINE.get()[i] {
                     "Connected"
                 } else {
@@ -787,7 +789,7 @@ fn editor_paint(dc: HDC) {
         block(dc, 0, 55, 1000 + dx, 541 + dy, PANEL);
         block(dc, 0, 55, 1000 + dx, 39, SIDEBAR);
         block(dc, 180, 94, 620 + dx, 42, SIDEBAR);
-        label(dc, 448 + dx / 2, 65, 14, GREEN, "LIGHTING STUDIO");
+        label(dc, 448 + dx / 2, 65, 14, green(), "LIGHTING STUDIO");
         label(dc, 12, 98, 12, MUTED, "DEVICES");
         label(dc, 12, 230, 12, MUTED, "EFFECT LAYERS");
         label(dc, 12, 454 + dy, 12, MUTED, "ADD EFFECT");
@@ -799,7 +801,7 @@ fn editor_paint(dc: HDC) {
         window::offset(dc, dx, 0);
         let layer = e.layer();
         let color = if e.count() > 0 { WHITE } else { MUTED };
-        label(dc, 815, 105, 18, GREEN, EFFECTS[layer.effect]);
+        label(dc, 815, 105, 18, green(), EFFECTS[layer.effect]);
         label(dc, 815, 140, 14, MUTED, &format!("{} selected", e.count()));
         label(dc, 815, 175, 12, color, "COLOR");
         let sw = e
@@ -834,7 +836,15 @@ fn editor_paint(dc: HDC) {
                 &format!("Speed     {}", layer.speed),
             );
             rounded(dc, 815, 404, 170, 4, 2, INPUT);
-            rounded(dc, 815, 404, (layer.speed * 169 / 100) as i32, 4, 2, GREEN);
+            rounded(
+                dc,
+                815,
+                404,
+                (layer.speed * 169 / 100) as i32,
+                4,
+                2,
+                green(),
+            );
             rounded(
                 dc,
                 809 + (layer.speed * 169 / 100) as i32,
@@ -842,7 +852,7 @@ fn editor_paint(dc: HDC) {
                 12,
                 12,
                 6,
-                GREEN,
+                green(),
             );
         } else {
             label(dc, 815, 372, 14, MUTED, "Steady color");
@@ -886,7 +896,7 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
             let (a, b) = RANGES[i];
             let yes = e.selected[a..b].iter().any(|v| *v);
             if yes || pressed {
-                fill(dc, r, TINT);
+                fill(dc, r, tint());
             }
             rounded(
                 dc,
@@ -895,14 +905,14 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
                 6,
                 6,
                 3,
-                if ONLINE.get()[i] { GREEN } else { MUTED },
+                if ONLINE.get()[i] { green() } else { MUTED },
             );
             label(
                 dc,
                 18,
                 3,
                 14,
-                if yes { GREEN } else { WHITE },
+                if yes { green() } else { WHITE },
                 TARGETS[i].name,
             );
         }
@@ -911,7 +921,7 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
             let c = if pressed {
                 WHITE
             } else if e.layer().effect == i {
-                GREEN
+                green()
             } else {
                 MUTED
             };
@@ -935,12 +945,12 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
             let i = (id - 133) as usize;
             if let Some(l) = e.doc.layers.get(i) {
                 if e.doc.active == i {
-                    fill(dc, r, TINT);
+                    fill(dc, r, tint());
                 }
                 let c = if !l.visible {
                     MUTED
                 } else if e.doc.active == i {
-                    GREEN
+                    green()
                 } else {
                     WHITE
                 };

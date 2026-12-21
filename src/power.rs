@@ -1,5 +1,5 @@
 use crate::{
-    GREEN, INPUT, MUTED, WHITE, card, display, label,
+    INPUT, MUTED, WHITE, card, display, green, label,
     peripheral::blade::{self, Controller, Snapshot},
     rounded, set, wide,
 };
@@ -588,7 +588,7 @@ fn performance(dc: HDC, s: &State) {
     let ex = crate::window::spread(crate::window::POWER).1;
     card(dc, 36, 150, 536 + ex / 2, 425);
     card(dc, 596 + ex / 2, 150, 368 + ex - ex / 2, 425);
-    label(dc, 60, 169, 19, GREEN, "Performance modes");
+    label(dc, 60, 169, 19, green(), "Performance modes");
     label(
         dc,
         60,
@@ -627,7 +627,7 @@ fn performance(dc: HDC, s: &State) {
     );
     crate::window::offset(dc, ex / 2, 0);
     let bar = 144 + ex / 4;
-    label(dc, 620, 169, 19, GREEN, "Cooling");
+    label(dc, 620, 169, 19, green(), "Cooling");
     for i in 0..2 {
         let x = 620 + i as i32 * (160 + ex / 4);
         label(
@@ -651,7 +651,7 @@ fn performance(dc: HDC, s: &State) {
         if let Some(v) = &s.snapshot {
             let n = (v.rpm[i] as i32 * bar / 6000).min(bar);
             if n > 0 {
-                rounded(dc, x, 291, n, 5, 2, GREEN);
+                rounded(dc, x, 291, n, 5, 2, green());
             }
             label(
                 dc,
@@ -706,7 +706,7 @@ fn performance(dc: HDC, s: &State) {
             620,
             520,
             15,
-            GREEN,
+            green(),
             &format!("Auto in {}:{:02}", n / 60, n % 60),
         );
     }
@@ -714,7 +714,7 @@ fn performance(dc: HDC, s: &State) {
 fn battery(dc: HDC, s: &State) {
     let ex = crate::window::spread(crate::window::POWER).1;
     card(dc, 36, 150, 928 + ex, 425);
-    label(dc, 90, 204, 20, GREEN, "Battery health optimizer");
+    label(dc, 90, 204, 20, green(), "Battery health optimizer");
     label(
         dc,
         90,
@@ -725,7 +725,7 @@ fn battery(dc: HDC, s: &State) {
     );
     let cap = limit(s);
     let on = cap < 100;
-    let c = if on { GREEN } else { MUTED };
+    let c = if on { green() } else { MUTED };
     // The slider keeps its size and centers in the wider card.
     crate::window::offset(dc, ex / 2, 0);
     rounded(dc, 90, 382, 820, 8, 4, INPUT);

@@ -1,5 +1,5 @@
 //! Changes only the active, unmirrored internal panel. No registry writes.
-use crate::{GREEN, INPUT, MUTED, WHITE, block, card, label, set};
+use crate::{INPUT, MUTED, WHITE, block, card, green, label, set};
 use std::{
     cell::RefCell,
     ptr::null_mut,
@@ -415,7 +415,7 @@ pub fn chosen(id: u32) -> bool {
 pub fn paint(dc: HDC) {
     let ex = crate::window::spread(crate::window::POWER).1;
     card(dc, 36, 159, 928 + ex, 409);
-    label(dc, 68, 185, 19, GREEN, "Laptop display");
+    label(dc, 68, 185, 19, green(), "Laptop display");
     STATE.with_borrow(|s| {
         let current = s
             .reading

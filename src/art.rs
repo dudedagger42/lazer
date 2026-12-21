@@ -86,9 +86,9 @@ pub fn logo(dc: HDC, x: i32, y: i32) {
         if !(0.0..23.0).contains(&offset) || offset % 9. >= 5. {
             crate::SIDEBAR
         } else if offset < 9. {
-            0x57923f
+            crate::settings::shade(0.6)
         } else {
-            crate::GREEN
+            crate::green()
         }
     });
     area.show(dc, &pixels);
