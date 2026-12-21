@@ -11,10 +11,25 @@ thread_local! {
     static ADV:Cell<bool>=const{Cell::new(false)};
     static LAST_ADV:Cell<bool>=const{Cell::new(false)};
     static ONLINE:Cell<[bool;4]>=const{Cell::new([false;4])};
+    static SLOTS:RefCell<Vec<Slot>>=const{RefCell::new(Vec::new())};
     static COLORS:Cell<Colors>=const{Cell::new(INITIAL)};
     static SYNCING:Cell<bool>=const{Cell::new(false)};
     static ED:RefCell<Editor>=RefCell::new(Editor::new());
     static STARTED:Cell<bool>=const{Cell::new(false)};
+}
+/// Restores the studio from the last session (called once at startup).
+pub fn restore() {
+    if let Some(layers) = scenes::load_session().filter(|l| !l.is_empty()) {
+        ED.with_borrow_mut(|e| {
+            e.doc.layers = layers;
+            e.doc.active = 0;
+            e.recall();
+        });
+    }
+}
+/// Saves the studio for the next start (called when Lazer closes).
+pub fn save_session() {
+    let _ = ED.with_borrow(|e| scenes::save_session(&e.doc.layers));
 }
 pub fn advanced() -> bool {
     ADV.get()
@@ -26,11 +41,53 @@ pub fn last_advanced() -> bool {
 pub fn home() -> bool {
     HOME.get()
 }
-pub fn connected(w: HWND, online: [bool; 4]) {
+/// A card on the Devices page: a supported model (index into TARGETS), or
+/// another Razer device that is detected but has no controls yet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Slot {
+    Known(usize),
+    Other { name: String, id: String },
+}
+/// Supported connected models first, then any other Razer devices; four cards at most.
+pub fn slots(online: [bool; 4], others: Vec<(String, String)>) -> Vec<Slot> {
+    (0..4)
+        .filter(|&i| online[i])
+        .map(Slot::Known)
+        .chain(
+            others
+                .into_iter()
+                .map(|(name, id)| Slot::Other { name, id }),
+        )
+        .take(4)
+        .collect()
+}
+pub fn connected(w: HWND, online: [bool; 4], others: Vec<(String, String)>) {
     ONLINE.set(online);
+    SLOTS.set(slots(online, others));
+    if home() {
+        show_cards(w);
+    }
     if home() || advanced() {
         redraw(w);
     }
+}
+fn show_cards(w: HWND) {
+    let n = SLOTS.with_borrow(Vec::len) as i32;
+    for id in 92..=95 {
+        unsafe {
+            ShowWindow(
+                GetDlgItem(w, id),
+                if home() && id - 92 < n {
+                    SW_SHOWNA
+                } else {
+                    SW_HIDE
+                },
+            );
+        }
+    }
+}
+fn slot(id: u32) -> Option<Slot> {
+    SLOTS.with_borrow(|s| s.get((id - 92) as usize).cloned())
 }
 fn redraw(w: HWND) {
     unsafe {
@@ -127,7 +184,8 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
             }
             let visible = match id {
                 90 | 91 => base || advanced,
-                92..=96 => devices,
+                92..=95 => devices && SLOTS.with_borrow(|s| ((id - 92) as usize) < s.len()),
+                96 => devices,
                 97 => base && CURRENT.get() == 0,
                 100..=127 | 129..=148 => advanced,
                 128 => false,
@@ -541,8 +599,22 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
             );
         }
         92..=95 => {
-            select(w, (id - 92) as usize)?;
-            if id == 92 {
+            let i = match slot(id as u32) {
+                Some(Slot::Known(i)) => i,
+                Some(Slot::Other { name, id }) => {
+                    set(
+                        w,
+                        10,
+                        &format!(
+                            "Lazer sees the {name} ({id}) but has no controls for it yet. Nothing is sent to it."
+                        ),
+                    );
+                    return Ok(());
+                }
+                None => return Ok(()),
+            };
+            select(w, i)?;
+            if i == 0 {
                 tab(w, false);
                 set(
                     w,
@@ -723,8 +795,21 @@ pub fn paint(dc: HDC) {
         let (ox, _, oy) = window::spread(window::GRID);
         window::offset(dc, ox, oy);
         label(dc, 26, 74, 24, WHITE, "Devices");
-        let n = ONLINE.get().into_iter().filter(|b| *b).count();
+        let n = SLOTS.with_borrow(Vec::len);
         label(dc, 152, 82, 15, MUTED, &format!("{n} connected"));
+        if n == 0 {
+            let c = window::spread(window::GRID).1 / 2;
+            icon(dc, 476 + c, 230, 48, MUTED, "\u{e7f4}");
+            label(dc, 388 + c, 310, 20, WHITE, "No Razer devices found");
+            label(
+                dc,
+                276 + c,
+                346,
+                15,
+                MUTED,
+                "Plug one in, then press F5. Lighting still works offline in the studio.",
+            );
+        }
         crate::settings::paint_notice(dc, window::spread(window::GRID).1);
     } else {
         editor_paint(dc);
@@ -736,9 +821,16 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
     let r = item.rcItem;
     match id {
         92..=95 => {
-            let i = (id - 92) as usize;
             fill(dc, r, BG);
             card(dc, 0, 0, r.right, r.bottom);
+            let i = match slot(id) {
+                Some(Slot::Known(i)) => i,
+                Some(Slot::Other { name, id }) => {
+                    other_card(dc, r, &name, &id);
+                    return true;
+                }
+                None => return true,
+            };
             // The device photo takes the left of the card and grows with it;
             // the text keeps its size and sits to the right of the picture.
             let my = (r.bottom - 224) / 2;
@@ -783,6 +875,59 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
     true
 }
 
+/// A Razer device Lazer recognises but can't control: its name, ID and an icon.
+fn other_card(dc: HDC, r: RECT, name: &str, id: &str) {
+    let lower = name.to_lowercase();
+    let glyph = if [
+        "blackwidow",
+        "huntsman",
+        "ornata",
+        "cynosa",
+        "deathstalker",
+        "keyboard",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        "\u{e765}"
+    } else if [
+        "mouse",
+        "basilisk",
+        "deathadder",
+        "viper",
+        "naga",
+        "cobra",
+        "orochi",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        "\u{e962}"
+    } else if ["kraken", "barracuda", "blackshark", "headset"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        "\u{e7f6}"
+    } else {
+        "\u{e772}"
+    };
+    let my = (r.bottom - 224) / 2;
+    let pw = (r.right - 290).max(150);
+    icon(dc, 14 + pw / 2 - 40, r.bottom / 2 - 40, 80, MUTED, glyph);
+    let tx = 14 + pw + 18 - 204;
+    window::offset(dc, tx, my);
+    label(dc, 204, 55, 23, WHITE, name.trim_start_matches("Razer "));
+    label(
+        dc,
+        204,
+        91,
+        15,
+        MUTED,
+        &format!("Detected   \u{00b7}   {id}"),
+    );
+    label(dc, 204, 139, 15, MUTED, "Not supported yet");
+    window::offset(dc, -tx, -my);
+}
 fn editor_paint(dc: HDC) {
     ED.with_borrow(|e| {
         let (dx, dy) = window::extra();

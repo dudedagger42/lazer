@@ -160,6 +160,17 @@ fn update(path: &Path, name: &str, next: Option<&[Layer]>) -> Result<()> {
     Ok(())
 }
 
+/// The studio as it was when Lazer last closed, so the device cards show
+/// what Lazer last put on the devices. Kept apart from the named scenes.
+fn session_path() -> Result<PathBuf> {
+    Ok(path()?.with_file_name("session.json"))
+}
+pub fn save_session(layers: &[Layer]) -> Result<()> {
+    update(&session_path()?, "Session", Some(layers))
+}
+pub fn load_session() -> Option<Vec<Layer>> {
+    read(&session_path().ok()?).ok()?.remove("Session")
+}
 pub fn names() -> Result<Vec<String>> {
     Ok(read(&path()?)?.into_keys().collect())
 }

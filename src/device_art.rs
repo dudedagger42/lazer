@@ -456,3 +456,36 @@ fn frame_cost() {
         );
     }
 }
+/// Writes each device lit with a rainbow across its LEDs, at full size, as
+/// PNGs into the folder in ART_OUT; used to check the pictures.
+#[test]
+#[ignore = "dev tool: dumps lit pictures"]
+fn dump_lit() {
+    let dir = std::path::PathBuf::from(std::env::var("ART_OUT").unwrap());
+    let mut colors = vec![0u32; 312];
+    for d in 0..4 {
+        for (i, [x0, _, x1, _]) in leds(d) {
+            let h = ((x0 + x1) / 2.).clamp(0., 1.) * 6.;
+            let f = |n: f32| {
+                let k = (n + h) % 6.;
+                (255. * (1. - (k.min(4. - k).clamp(0., 1.)))) as u32
+            };
+            colors[i] = f(5.) | f(3.) << 8 | f(1.) << 16;
+        }
+    }
+    for d in 0..4 {
+        let (w, h) = size(d);
+        let mut p = picture(d, w, h).unwrap();
+        let bgra = compose(&mut p, &colors, 0x24201e);
+        let rgb: Vec<u8> = bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|c| [c[2], c[1], c[0]])
+            .collect();
+        let file = std::fs::File::create(dir.join(format!("lit-{d}.png"))).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgb);
+        enc.write_header().unwrap().write_image_data(&rgb).unwrap();
+    }
+}

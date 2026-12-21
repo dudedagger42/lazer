@@ -52,9 +52,7 @@ fn source(paths: &[DISPLAYCONFIG_PATH_INFO]) -> Result<DISPLAYCONFIG_PATH_INFO> 
                 | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED
         )
     });
-    let p = internal
-        .next()
-        .ok_or("No active internal display detected.")?;
+    let p = internal.next().ok_or(NO_PANEL)?;
     let a = p.sourceInfo;
     if internal.next().is_some()
         || paths
@@ -293,8 +291,12 @@ fn battery_sync() -> Result<()> {
     Ok(())
 }
 /// Called once after the window opens so the automatic rate takes effect.
+/// A desktop PC has no laptop panel; automatic refresh then does nothing, quietly.
+const NO_PANEL: &str = "No active internal display detected.";
 pub fn start(w: HWND) {
-    if let Err(e) = battery_sync() {
+    if let Err(e) = battery_sync()
+        && e != NO_PANEL
+    {
         set(w, 10, &e);
     }
 }
@@ -395,7 +397,9 @@ pub fn power_changed(w: HWND) {
     if !STATE.with_borrow(|s| s.battery) {
         return;
     }
-    if let Err(e) = revert(w).and_then(|_| battery_sync()) {
+    if let Err(e) = revert(w).and_then(|_| battery_sync())
+        && e != NO_PANEL
+    {
         set(w, 10, &e);
     }
     render(w);

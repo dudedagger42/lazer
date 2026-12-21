@@ -120,7 +120,18 @@ fn list(w: HWND, id: i32, msg: u32, s: &str) -> isize {
     unsafe { SendDlgItemMessageW(w, id, msg, 0, wide(s).as_ptr() as isize) }
 }
 fn refresh(w: HWND) -> Result<(), String> {
-    let models = devices::scan().map_err(|e| format!("Unable to refresh device list: {e}"))?;
+    // LAZER_SCAN="Name|1532:pid;..." stands in for the real scan, for UI tests.
+    let models = match std::env::var("LAZER_SCAN") {
+        Ok(list) => list
+            .split(';')
+            .filter_map(|d| d.split_once('|'))
+            .map(|(name, id)| devices::Device {
+                name: name.into(),
+                id: id.into(),
+            })
+            .collect(),
+        Err(_) => devices::scan().map_err(|e| format!("Unable to refresh device list: {e}"))?,
+    };
     list(w, 1, LB_RESETCONTENT, "");
     if models.is_empty() {
         list(w, 1, LB_ADDSTRING, "No Razer HID models found");
@@ -129,6 +140,7 @@ fn refresh(w: HWND) -> Result<(), String> {
         }
     }
     let mut online = [false; 4];
+    let mut others = Vec::new();
     for d in models {
         let row = list(w, 1, LB_ADDSTRING, &format!("{}   ({})", d.name, d.id));
         let ix = TARGETS[..4]
@@ -137,6 +149,8 @@ fn refresh(w: HWND) -> Result<(), String> {
             .unwrap_or(5);
         if ix < 4 {
             online[ix] = true;
+        } else {
+            others.push((d.name.clone(), d.id.clone()));
         }
         if row >= 0 {
             unsafe {
@@ -144,7 +158,7 @@ fn refresh(w: HWND) -> Result<(), String> {
             }
         }
     }
-    studio::connected(w, online);
+    studio::connected(w, online, others);
     Ok(())
 }
 fn redraw(w: HWND) {
@@ -1174,6 +1188,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_DESTROY => {
                 studio::stop(w);
+                studio::save_session();
                 display::close(w);
                 power::stop_boost(w);
                 keep_lit::close(w);
@@ -1370,6 +1385,7 @@ fn main() {
         }
         window::resize(w);
         settings::init(w);
+        studio::restore();
         keep_lit::init(w);
         set_mode(w, true);
         tab(w, false);
