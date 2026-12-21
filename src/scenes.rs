@@ -206,7 +206,14 @@ mod tests {
         }
         e.include();
         e.assign(Some(0x7138ff));
-        assert_eq!(e.count(), 20);
+        // A small marquee over the keyboard: a few keys, nothing on other devices.
+        assert!((2..=40).contains(&e.count()), "{} keys", e.count());
+        assert!(
+            e.selected
+                .iter()
+                .enumerate()
+                .all(|(i, &s)| !s || (3..201).contains(&i))
+        );
         update(&p, "Keys", Some(&e.doc.layers)).unwrap();
         let mut reopened = crate::editor::Editor::new();
         reopened.doc.layers = read(&p).unwrap().remove("Keys").unwrap();

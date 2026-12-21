@@ -109,6 +109,12 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
             KillTimer(w, TIMER);
         }
     }
+    // The device cards play the studio's effect too (preview only, ~20 fps).
+    if devices && ED.with_borrow(|e| e.animated() && e.paused.is_none()) {
+        unsafe {
+            SetTimer(w, TIMER, 50, None);
+        }
+    }
     unsafe {
         for id in 1..=148 {
             if matches!(id, 10 | 13 | 14 | 40 | 41..=89) {
@@ -235,6 +241,14 @@ fn validate(w: HWND) -> Result<(), String> {
 }
 pub const TIMER: usize = 12;
 pub fn tick(w: HWND) {
+    if home() {
+        for id in 92..=95 {
+            unsafe {
+                InvalidateRect(GetDlgItem(w, id), null(), 0);
+            }
+        }
+        return;
+    }
     send_latest(w);
     unsafe {
         InvalidateRect(

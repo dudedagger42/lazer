@@ -86,6 +86,12 @@ Image.fromarray(small.clip(0,255).astype(np.uint8)).save("out/blade.png")
 Image.fromarray(lm2,"RGBA").save("out/blade-light.png")
 Hs=Hs@np.diag([R,R,1.0]); scr_out=scr_out/R
 meta=json.load(open("out/blade.json")); meta.pop("screen",None)
+# Key boxes through the deck's perspective (flat deck keys are unpadded deck coordinates).
+keys=json.load(open("dev/blade-keys.json")); leds=[]
+for i,kx0,ky0,kx1,ky1,_ in keys:
+    q=cv2.perspectiveTransform(np.float32([[[kx0,ky0],[kx1,ky0],[kx1,ky1],[kx0,ky1]]]),Md)[0]/R
+    leds.append([i,int(q[:,0].min()),int(q[:,1].min()),int(np.ceil(q[:,0].max())),int(np.ceil(q[:,1].max()))])
+meta["leds"]=leds
 meta["screen_h"]=[float(v) for v in Hs.flatten()]
 xs,ys=scr_out[:,0],scr_out[:,1]
 meta["screen_box"]=[int(xs.min()),int(ys.min()),int(np.ceil(xs.max())),int(np.ceil(ys.max()))]

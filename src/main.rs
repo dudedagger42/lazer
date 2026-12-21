@@ -1069,6 +1069,16 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_DRAWITEM if b != 0 => {
                 let mut item = *(b as *const DRAWITEMSTRUCT);
+                // Draw off-screen and copy once, so animated cards never
+                // show half-drawn on screen.
+                let screen_dc = item.hDC;
+                let r = item.rcItem;
+                let (bw, bh) = ((r.right - r.left).max(1), (r.bottom - r.top).max(1));
+                let mem = CreateCompatibleDC(screen_dc);
+                let bmp = CreateCompatibleBitmap(screen_dc, bw, bh);
+                let old_bmp = SelectObject(mem, bmp);
+                SetViewportOrgEx(mem, -r.left, -r.top, null_mut());
+                item.hDC = mem;
                 let saved = SaveDC(item.hDC);
                 // Fill the exact physical bounds first. DPI rounding can otherwise
                 // leave a one-pixel strip of the native button background.
@@ -1084,6 +1094,10 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 item.rcItem = window::logical_rect(item.rcItem);
                 draw_control(w, &item);
                 RestoreDC(item.hDC, saved);
+                BitBlt(screen_dc, r.left, r.top, bw, bh, mem, r.left, r.top, SRCCOPY);
+                SelectObject(mem, old_bmp);
+                DeleteObject(bmp);
+                DeleteDC(mem);
                 return 1;
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {

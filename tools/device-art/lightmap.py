@@ -116,7 +116,10 @@ def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None)
         ring=underglow(a,close=25)
         gz=nearest(seeds)
         glow_zone=np.where(ring>glow,gz,glow_zone); glow=np.maximum(glow,ring)
-    save(name,b,lg,light_zone,(glow*255).astype(np.uint8),glow_zone,{"first":first})
+    leds=[[i,x0+PAD,y0+PAD,x1+PAD,y1+PAD] for i,x0,y0,x1,y1,_ in keys]
+    for i,x,y in (outline_leds or []):
+        leds.append([i,int(x)+PAD-9,int(y)+PAD-9,int(x)+PAD+9,int(y)+PAD+9])
+    save(name,b,lg,light_zone,(glow*255).astype(np.uint8),glow_zone,{"first":first,"leds":leds})
 import os; os.makedirs("out",exist_ok=True)
 Z=json.load(open("dev/zones-keys.json"))
 # Huntsman underglow LEDs: canvas strips mapped through the same fit as the keys.
@@ -134,7 +137,12 @@ a=padded(b[...,3]).astype(np.float32)
 ring=underglow(a)
 inner=np.clip(blur(light,3)/255*0.5,0,1)
 glow=np.maximum(ring,inner); gz=np.where(ring>=inner,2,np.where(blur(wheel,3)>=blur(logo,3),0,1)).astype(np.uint8)
-save("basilisk",b,light,lz,(glow*255).astype(np.uint8),gz,{"first":0})
+def bbox(m):
+    ys,xs=np.nonzero(m>0); return [int(xs.min()),int(ys.min()),int(xs.max())+1,int(ys.max())+1]
+ax0,ay0,ax1,ay1=bbox(a>128); mh=ay1-ay0
+leds=[[0,*bbox(wheel)],[1,*bbox(logo)],
+      [2,ax0-8,ay0+mh//3,ax0+6,ay1-mh//8],[2,ax1-6,ay0+mh//3,ax1+8,ay1-mh//8],[2,ax0+20,ay1-8,ax1-20,ay1+8]]
+save("basilisk",b,light,lz,(glow*255).astype(np.uint8),gz,{"first":0,"leds":leds})
 # Firefly: 15 edge LEDs around the rounded edge, logo shares the nearest LED.
 b=load("dev/firefly-base.png"); H,W=b.shape[:2]; fz=json.load(open("dev/firefly-zones.json"))
 # The pad is an exact rounded rectangle; only the cable hub keeps the photo's outline.
@@ -165,5 +173,6 @@ light=np.maximum(band*230,logo).astype(np.uint8)
 lz=np.where(light>0,near,255).astype(np.uint8)
 ring=underglow(a,sigma=16,gain=1.5)
 glow=np.maximum(ring,np.clip(blur(logo,3)/255*0.5,0,1))
-save("firefly",b,light,lz,(glow*255).astype(np.uint8),near,{"first":201})
+leds=[[i,x0+PAD,y0+PAD,x1+PAD,y1+PAD] for i,x0,y0,x1,y1 in fz["edges"]]
+save("firefly",b,light,lz,(glow*255).astype(np.uint8),near,{"first":201,"leds":leds})
 print("baked")

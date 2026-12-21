@@ -44,6 +44,10 @@ struct Picture {
     base: Vec<[u8; 4]>,
     light: Vec<[u8; 4]>,
     first: usize,
+    /// Pixels that carry LED light or glow; only these change per frame.
+    active: Vec<u32>,
+    /// The unlit picture over the last background, as BGRA.
+    still: Option<(u32, Vec<u8>)>,
 }
 #[derive(serde::Deserialize)]
 struct Meta {
@@ -52,6 +56,30 @@ struct Meta {
     /// screen's bounding box, so the wallpaper follows the perspective.
     screen_h: Option<[f64; 9]>,
     screen_box: Option<[usize; 4]>,
+    /// Each LED's box in picture pixels: [address, x0, y0, x1, y1].
+    #[serde(default)]
+    leds: Vec<[i32; 5]>,
+}
+/// Every LED of a device as (address, box) with the box in picture
+/// fractions (0..1), for placing the picture anywhere.
+pub fn leds(device: usize) -> Vec<(usize, [f32; 4])> {
+    let (w, h) = size(device);
+    let meta: Meta = serde_json::from_str(SOURCES[device].meta).expect("device metadata");
+    meta.leds
+        .iter()
+        .map(|&[i, x0, y0, x1, y1]| {
+            let (w, h) = (w as f32, h as f32);
+            (
+                i as usize,
+                [x0 as f32 / w, y0 as f32 / h, x1 as f32 / w, y1 as f32 / h],
+            )
+        })
+        .collect()
+}
+/// Width over height of a device picture.
+pub fn aspect(device: usize) -> f32 {
+    let (w, h) = size(device);
+    w as f32 / h as f32
 }
 
 fn decode_png(bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
@@ -198,22 +226,32 @@ fn picture(device: usize, dw: usize, dh: usize) -> Option<Picture> {
         put_wallpaper(&mut base, w, &hm, bx);
     }
     premultiply(&mut base);
+    let light = scale(&light, w, h, dw, dh, true);
+    let active = (0..light.len() as u32)
+        .filter(|&i| {
+            let [r, z, g, _] = light[i as usize];
+            (r > 0 && z != NONE) || g > 0
+        })
+        .collect();
     Some(Picture {
         w: dw,
         h: dh,
         base: scale(&base, w, h, dw, dh, false),
-        light: scale(&light, w, h, dw, dh, true),
+        light,
         first: meta.first,
+        active,
+        still: None,
     })
 }
 /// Source size of a device picture, for fitting it into a box.
-fn size(device: usize) -> (usize, usize) {
+pub fn size(device: usize) -> (usize, usize) {
     let b = SOURCES[device].base;
     // PNG header: width and height are big-endian at bytes 16 and 20.
     let n = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as usize;
     (n(16), n(20))
 }
-thread_local! {static CACHE: RefCell<[Option<Picture>; 4]> = RefCell::default();}
+// Pictures at the sizes in use (cards and studio), newest first.
+thread_local! {static CACHE: RefCell<Vec<(usize, Picture)>> = const { RefCell::new(Vec::new()) };}
 
 fn rgb(c: u32) -> [f32; 3] {
     [
@@ -223,7 +261,7 @@ fn rgb(c: u32) -> [f32; 3] {
     ]
 }
 /// One frame: light map lookups over the base, on a solid background.
-fn compose(p: &Picture, colors: &[u32], bg: u32) -> Vec<u8> {
+fn compose(p: &mut Picture, colors: &[u32], bg: u32) -> Vec<u8> {
     let led = |i: u8| -> Option<[f32; 3]> {
         (i != NONE)
             .then(|| colors.get(p.first + i as usize).copied())
@@ -262,18 +300,24 @@ fn compose(p: &Picture, colors: &[u32], bg: u32) -> Vec<u8> {
             smooth[gy * gw + gx] = s;
         }
     }
-    let bg = rgb(bg);
-    let mut out = vec![0u8; p.w * p.h * 4];
-    for y in 0..p.h {
-        for x in 0..p.w {
-            let i = y * p.w + x;
-            let [br, bgc, bb, a] = p.base[i];
+    if p.still.as_ref().is_none_or(|(b, _)| *b != bg) {
+        let bgc = rgb(bg);
+        let mut still = vec![0u8; p.w * p.h * 4];
+        for (o, &[r, g, b, a]) in still.as_chunks_mut::<4>().0.iter_mut().zip(&p.base) {
             let a = a as f32 / 255.;
-            let mut c = [
-                br as f32 + bg[0] * (1. - a),
-                bgc as f32 + bg[1] * (1. - a),
-                bb as f32 + bg[2] * (1. - a),
-            ];
+            o[0] = (b as f32 + bgc[2] * (1. - a)) as u8;
+            o[1] = (g as f32 + bgc[1] * (1. - a)) as u8;
+            o[2] = (r as f32 + bgc[0] * (1. - a)) as u8;
+        }
+        p.still = Some((bg, still));
+    }
+    let mut out = p.still.as_ref().unwrap().1.clone();
+    for &i in &p.active {
+        let i = i as usize;
+        let (x, y) = (i % p.w, i / p.w);
+        {
+            let o = i * 4;
+            let mut c = [out[o + 2] as f32, out[o + 1] as f32, out[o] as f32];
             let [lr, lz, gs, _] = p.light[i];
             if lr > 0
                 && let Some(l) = led(lz)
@@ -331,12 +375,21 @@ pub fn draw(dc: HDC, device: usize, [x, y, w, h]: [i32; 4], colors: &[u32], bg: 
     if dw < 8 || dh < 8 {
         return;
     }
+    // Compose at most at the picture's own resolution; larger draws stretch,
+    // which keeps zoomed-in frames cheap.
+    let (cw, ch) = if dw > sw { (sw, sh) } else { (dw, dh) };
     let pixels = CACHE.with_borrow_mut(|cache| {
-        let slot = &mut cache[device];
-        if slot.as_ref().is_none_or(|p| p.w != dw || p.h != dh) {
-            *slot = picture(device, dw, dh);
-        }
-        slot.as_ref().map(|p| compose(p, colors, bg))
+        let hit = cache
+            .iter()
+            .position(|(d, p)| *d == device && p.w == cw && p.h == ch);
+        let mut entry = match hit {
+            Some(i) => cache.remove(i),
+            None => (device, picture(device, cw, ch)?),
+        };
+        let frame = compose(&mut entry.1, colors, bg);
+        cache.insert(0, entry);
+        cache.truncate(8);
+        Some(frame)
     });
     let Some(pixels) = pixels else { return };
     let px = pts[0].x + (bw - dw as i32) / 2;
@@ -344,14 +397,15 @@ pub fn draw(dc: HDC, device: usize, [x, y, w, h]: [i32; 4], colors: &[u32], bg: 
     unsafe {
         let mut info: BITMAPINFO = std::mem::zeroed();
         info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = dw as i32;
-        info.bmiHeader.biHeight = -(dh as i32);
+        info.bmiHeader.biWidth = cw as i32;
+        info.bmiHeader.biHeight = -(ch as i32);
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         let saved = SaveDC(dc);
         SetMapMode(dc, MM_TEXT);
         SetViewportOrgEx(dc, 0, 0, std::ptr::null_mut());
         SetWindowOrgEx(dc, 0, 0, std::ptr::null_mut());
+        SetStretchBltMode(dc, HALFTONE);
         StretchDIBits(
             dc,
             px,
@@ -360,8 +414,8 @@ pub fn draw(dc: HDC, device: usize, [x, y, w, h]: [i32; 4], colors: &[u32], bg: 
             dh as i32,
             0,
             0,
-            dw as i32,
-            dh as i32,
+            cw as i32,
+            ch as i32,
             pixels.as_ptr().cast(),
             &info,
             DIB_RGB_COLORS,
@@ -373,9 +427,32 @@ pub fn draw(dc: HDC, device: usize, [x, y, w, h]: [i32; 4], colors: &[u32], bg: 
 #[test]
 fn every_picture_decodes() {
     for d in 0..4 {
-        let p = picture(d, 120, 90).expect("picture");
+        assert!(!leds(d).is_empty(), "device {d} has LED boxes");
+        let mut p = picture(d, 120, 90).expect("picture");
         assert_eq!(p.base.len(), 120 * 90);
-        let frame = compose(&p, &vec![0x00ff00; 312], 0x24201e);
+        let frame = compose(&mut p, &vec![0x00ff00; 312], 0x24201e);
+        // The cached unlit picture gives the same frame as a fresh one.
+        assert_eq!(compose(&mut p, &vec![0x00ff00; 312], 0x24201e), frame);
         assert_eq!(frame.len(), 120 * 90 * 4);
+    }
+}
+#[test]
+#[ignore = "timing: frames at studio sizes"]
+fn frame_cost() {
+    let sizes = [(170, 265), (930, 510), (380, 295), (430, 510)];
+    let colors = vec![0x00ff00; 312];
+    for (d, (w, h)) in sizes.into_iter().enumerate() {
+        let mut p = picture(d, w, h).unwrap();
+        compose(&mut p, &colors, 0);
+        let t = std::time::Instant::now();
+        for _ in 0..30 {
+            compose(&mut p, &colors, 0);
+        }
+        eprintln!(
+            "device {d} {w}x{h}: {:.2} ms/frame, {} of {} pixels lit",
+            t.elapsed().as_secs_f64() * 1000. / 30.,
+            p.active.len(),
+            w * h
+        );
     }
 }
