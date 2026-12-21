@@ -1213,8 +1213,13 @@ fn main() {
         updater::cleanup();
         let class = wide("LazerDashboard");
         let h = GetModuleHandleW(null());
+        // Icon resource 1 comes from lazer.rc (assets/lazer.ico).
+        let icon = |cx, cy| LoadImageW(h, 1 as _, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR);
+        let big_icon = icon(GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
+        let small_icon = icon(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
+            hIcon: big_icon as _,
             hInstance: h,
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -1248,6 +1253,8 @@ fn main() {
             null(),
         );
         assert!(!w.is_null());
+        SendMessageW(w, WM_SETICON, ICON_BIG as _, big_icon as _);
+        SendMessageW(w, WM_SETICON, ICON_SMALL as _, small_icon as _);
         // Older Windows builds can ignore dark caption requests.
         use windows_sys::Win32::Graphics::Dwm::{
             DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
