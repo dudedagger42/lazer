@@ -28,10 +28,40 @@ def underglow(alpha, close=0, sigma=20, gain=1.25):
     far=blur(a,sigma*1.8)/255; near=blur(a,sigma*0.6)/255
     g=(0.55*far+0.45*near)*(1-a/255)*gain
     return np.clip(g,0,0.85)
+def clean(name, rgba):
+    """Even out the photo's lighting and wipe fingerprints and dust, keeping edges."""
+    b=rgba[...,:3].astype(np.float32); a=rgba[...,3].astype(np.float32)/255
+    inside=(a>0.5).astype(np.float32)
+    lum=b.mean(2)
+    # 1. Lighting: divide out the large-scale brightness, restore the median level.
+    k=lambda m,s: cv2.GaussianBlur(m,(0,0),s)
+    if name=="firefly":   # flat object: even out the photo's light falloff
+        big=k(lum*inside,45)/np.maximum(k(inside,45),1e-3)
+        level=np.median(big[inside>0])
+        b=b*np.clip(level/np.maximum(big,1),0.75,1.35)[...,None]
+    if name in ("huntsman","blade"):   # drawn already
+        return rgba
+    # 2. Smudges: edge-preserving smoothing, a few gentle passes.
+    u=b.clip(0,255).astype(np.uint8)
+    for _ in range(3): u=cv2.bilateralFilter(u,9,14,6)
+    b=u.astype(np.float32)
+    # 3. Mouse pad face: a plain matte surface, rebuilt from its own colour.
+    if name=="firefly":
+        body=(a>0.5).astype(np.uint8)
+        face=cv2.erode(body,np.ones((3,3),np.uint8),iterations=7)
+        ys,xs=np.nonzero(body); top=ys.min()
+        face[:top+70,int(xs.min()+0.3*(xs.max()-xs.min())):int(xs.max()-0.3*(xs.max()-xs.min()))]=0  # keep the hub
+        col=np.median(b[face>0],0)
+        f=cv2.GaussianBlur(face.astype(np.float32),(0,0),2)[...,None]
+        b=b*(1-f)+col*f
+    # Fine grain so cleaned surfaces stay matte, not plastic.
+    b+=np.random.default_rng(3).normal(0,1.3,b.shape[:2])[...,None]*inside[...,None]
+    out=rgba.copy(); out[...,:3]=b.clip(0,255).astype(np.uint8); return out
 def save(name, base_rgba, light, light_zone, glow, glow_zone, meta):
+    base_rgba=clean(name,base_rgba)
     # The photos were exposed for the lit LEDs, which lifts the black finish to grey.
     b=base_rgba.astype(np.float32); lum=b[...,:3].mean(2,keepdims=True)
-    b[...,:3]=(lum+(b[...,:3]-lum)*0.5)*0.78
+    b[...,:3]=(lum+(b[...,:3]-lum)*0.5)*(0.95 if name=="basilisk" else 0.78 if name=="firefly" else 1.0)
     base_rgba=b.clip(0,255).astype(np.uint8)
     Image.fromarray(padded(base_rgba)).save(f"out/{name}.png")
     lm=np.dstack([light,light_zone,glow,glow_zone]).astype(np.uint8)

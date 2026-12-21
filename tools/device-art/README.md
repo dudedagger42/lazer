@@ -7,4 +7,4 @@
 
 The app draws a frame by looking up each pixel's LED colour, with no image processing at runtime.
 
-The scripts are the pipeline, in order: `cut.py` (background removal), `clean.py` (Blade skin removal, edge cleanup), `huntsman_body.py` (keyboard outline and redrawn dial), `fit.py`, `blade_keys.py` (key maps), `legends.py` (unlit keys and sharp legends), `small.py` (mouse and pad zones), `lightmap.py` (bake), and `render.py` (preview exactly as the app draws). They need `rembg`, `opencv-python-headless`, `numpy` and `pillow`. The raw photos are not in the repo.
+The scripts are the pipeline, in order: `cut.py` (background removal), `clean.py` (Blade skin removal, edge cleanup), `huntsman_body.py` (keyboard outline and redrawn dial), `fit.py`, `blade_keys.py` (key maps), `legends.py` (sharp legends), `synth.py` (clean drawn keyboards from the measured key geometry), `small.py` (mouse and pad zones), `lightmap.py` (clean surfaces and bake), `blade_view.py` (Blade lid and deck in the photo's perspective), and `render.py` (preview exactly as the app draws). They need `rembg`, `opencv-python-headless`, `numpy` and `pillow`. The raw photos are not in the repo.

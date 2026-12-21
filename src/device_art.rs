@@ -48,7 +48,10 @@ struct Picture {
 #[derive(serde::Deserialize)]
 struct Meta {
     first: usize,
-    screen: Option<[usize; 4]>,
+    /// Maps a picture pixel to (u, v) on the Blade's screen, and the
+    /// screen's bounding box, so the wallpaper follows the perspective.
+    screen_h: Option<[f64; 9]>,
+    screen_box: Option<[usize; 4]>,
 }
 
 fn decode_png(bytes: &[u8]) -> Option<(usize, usize, Vec<[u8; 4]>)> {
@@ -118,11 +121,22 @@ fn scale(src: &[[u8; 4]], sw: usize, sh: usize, dw: usize, dh: usize, index: boo
             let n = ((y1 - y0) * (x1 - x0)) as u32;
             let mut v = sum.map(|s| (s / n) as u8);
             if index {
-                let centre = src[(y0 + y1) / 2 * sw + (x0 + x1) / 2];
-                // An LED index only counts where its light reaches this block.
-                v[1] = if v[0] > 0 { centre[1] } else { NONE };
-                v[3] = if v[2] > 0 { centre[3] } else { NONE };
-                if v[1] == NONE && v[0] > 0 {
+                // Take each LED index from the brightest pixel of its kind in
+                // the block, so thin strips and small legends keep their LED.
+                let (mut best_l, mut best_g) = ((0u8, NONE), (0u8, NONE));
+                for row in src[y0 * sw..y1 * sw].chunks_exact(sw) {
+                    for p in &row[x0..x1] {
+                        if p[0] > best_l.0 && p[1] != NONE {
+                            best_l = (p[0], p[1]);
+                        }
+                        if p[2] > best_g.0 && p[3] != NONE {
+                            best_g = (p[2], p[3]);
+                        }
+                    }
+                }
+                v[1] = best_l.1;
+                v[3] = best_g.1;
+                if v[1] == NONE {
                     v[0] = 0;
                 }
             }
@@ -139,31 +153,40 @@ fn premultiply(px: &mut [[u8; 4]]) {
         }
     }
 }
-/// Fills the screen rectangle with the wallpaper, cropped to cover it.
-fn put_wallpaper(base: &mut [[u8; 4]], w: usize, [sx, sy, sw, sh]: [usize; 4]) {
-    let Some((ww, wh, wp)) = wallpaper() else {
-        for y in sy..sy + sh {
-            for x in sx..sx + sw {
-                let t = (y - sy) as u32 * 40 / sh as u32;
-                base[y * w + x] = [14 + t as u8, 22 + t as u8, 20 + t as u8, 255];
+/// Paints the wallpaper onto the screen through the picture's perspective,
+/// cropped to cover the screen like Windows does.
+fn put_wallpaper(base: &mut [[u8; 4]], w: usize, h: &[f64; 9], [x0, y0, x1, y1]: [usize; 4]) {
+    let wall = wallpaper();
+    let aspect = 16. / 10.;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+            let d = h[6] * fx + h[7] * fy + h[8];
+            let (u, v) = (
+                (h[0] * fx + h[1] * fy + h[2]) / d,
+                (h[3] * fx + h[4] * fy + h[5]) / d,
+            );
+            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                continue;
             }
+            base[y * w + x] = match &wall {
+                Some((ww, wh, wp)) => {
+                    let (ww, wh) = (*ww as f64, *wh as f64);
+                    let (cw, ch) = if ww / wh > aspect {
+                        (wh * aspect, wh)
+                    } else {
+                        (ww, ww / aspect)
+                    };
+                    let sx = ((ww - cw) / 2. + u * cw) as usize;
+                    let sy = ((wh - ch) / 2. + v * ch) as usize;
+                    wp[sy * ww as usize + sx]
+                }
+                None => {
+                    let t = (v * 40.) as u8;
+                    [14 + t, 22 + t, 20 + t, 255]
+                }
+            };
         }
-        return;
-    };
-    let (cw, ch) = if ww * sh > wh * sw {
-        (wh * sw / sh, wh)
-    } else {
-        (ww, ww * sh / sw)
-    };
-    let (ox, oy) = ((ww - cw) / 2, (wh - ch) / 2);
-    let mut crop = Vec::with_capacity(cw * ch);
-    for y in oy..oy + ch {
-        crop.extend_from_slice(&wp[y * ww + ox..y * ww + ox + cw]);
-    }
-    let fitted = scale(&crop, cw, ch, sw, sh, false);
-    for y in 0..sh {
-        base[(sy + y) * w + sx..(sy + y) * w + sx + sw]
-            .copy_from_slice(&fitted[y * sw..(y + 1) * sw]);
     }
 }
 fn picture(device: usize, dw: usize, dh: usize) -> Option<Picture> {
@@ -171,8 +194,8 @@ fn picture(device: usize, dw: usize, dh: usize) -> Option<Picture> {
     let meta: Meta = serde_json::from_str(s.meta).ok()?;
     let (w, h, mut base) = decode_png(s.base)?;
     let (_, _, light) = decode_png(s.light)?;
-    if let Some(screen) = meta.screen {
-        put_wallpaper(&mut base, w, screen);
+    if let (Some(hm), Some(bx)) = (meta.screen_h, meta.screen_box) {
+        put_wallpaper(&mut base, w, &hm, bx);
     }
     premultiply(&mut base);
     Some(Picture {
