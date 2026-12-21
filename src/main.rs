@@ -1286,6 +1286,7 @@ fn main() {
         }
         let _ = studio::command(w, 13);
         ShowWindow(w, SW_SHOW);
+        display::start(w);
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_KEYDOWN) {

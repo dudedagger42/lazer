@@ -37,8 +37,10 @@ $previous = $env:LOCALAPPDATA
 $root = Join-Path ([IO.Path]::GetTempPath()) ("lazer-" + [guid]::NewGuid())
 try {
     $env:LOCALAPPDATA = $root
+    # Keep the test from switching the panel's refresh rate.
+    $env:LAZER_NO_DISPLAY_AUTO = '1'
     $app = Start-Process $Exe -PassThru -WindowStyle Hidden
-} finally { $env:LOCALAPPDATA = $previous }
+} finally { $env:LOCALAPPDATA = $previous; Remove-Item Env:LAZER_NO_DISPLAY_AUTO -ErrorAction SilentlyContinue }
 try {
     if (!$app.WaitForInputIdle(10000)) { throw 'Startup timed out' }
     [uint32]$owner = 0

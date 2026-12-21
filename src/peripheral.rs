@@ -70,7 +70,7 @@ pub const TARGETS: [Target; 5] = [
         name: "Blade",
         key: Some("blade"),
         zones: ["LEFT", "CENTER", "RIGHT"],
-        subtitle: "Laptop keyboard   ·   Experimental lighting",
+        subtitle: "Laptop   ·   Lighting and power",
     },
     Target {
         pid: 0,

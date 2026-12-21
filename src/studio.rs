@@ -28,14 +28,6 @@ pub fn home() -> bool {
 }
 pub fn connected(w: HWND, online: [bool; 4]) {
     ONLINE.set(online);
-    if home() {
-        unsafe {
-            ShowWindow(
-                GetDlgItem(w, 128),
-                if online[3] { SW_SHOWNA } else { SW_HIDE },
-            );
-        }
-    }
     if home() || advanced() {
         redraw(w);
     }
@@ -132,7 +124,7 @@ pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
                 92..=96 => devices,
                 97 => base && CURRENT.get() == 0,
                 100..=127 | 129..=148 => advanced,
-                128 => devices && ONLINE.get()[3],
+                128 => false,
                 _ => !devices && !advanced && !power::visible(),
             };
             ShowWindow(child, if visible { SW_SHOWNA } else { SW_HIDE });
@@ -730,7 +722,6 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
             let i = (id - 92) as usize;
             fill(dc, r, BG);
             card(dc, 0, 0, r.right, r.bottom);
-            picture(dc, i, 15, 1, COLORS.get()[i]);
             label(dc, 204, 55, 23, WHITE, TARGETS[i].name);
             label(
                 dc,
@@ -758,6 +749,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 },
             );
             icon(dc, 425, 101, 18, GREEN, "\u{e76c}");
+            picture(dc, i, 15, 1, COLORS.get()[i]);
         }
         _ if studio_button(dc, id, r, item.itemState & 1 != 0) => {}
         _ => return false,

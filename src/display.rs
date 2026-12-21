@@ -21,7 +21,7 @@ pub const CONTROLS: &[(i32, i32, i32, i32, i32, &str)] = &[
     (73, 404, 321, 104, 39, "240 Hz"),
     (74, 661, 321, 130, 39, "Keep"),
     (75, 801, 321, 130, 39, "Revert"),
-    (76, 875, 467, 55, 30, "Use 60 Hz when on battery"),
+    (76, 875, 467, 55, 30, "Automatic refresh rate"),
 ];
 const RATES: [u32; 4] = [60, 120, 144, 240];
 type Result<T> = std::result::Result<T, String>;
@@ -39,6 +39,8 @@ struct Reading {
     panel: Panel,
     hz: u32,
     rates: [bool; 4],
+    /// Highest progressive rate Windows lists for the current resolution.
+    max: u32,
 }
 fn source(paths: &[DISPLAYCONFIG_PATH_INFO]) -> Result<DISPLAYCONFIG_PATH_INFO> {
     let mut internal = paths.iter().filter(|p| {
@@ -128,14 +130,19 @@ fn read() -> Result<Reading> {
             bits: cur.dmBitsPerPel,
         };
         let mut rates = [false; 4];
+        let mut max = 0;
         for i in 0..4096 {
             let Some(candidate) = mode(&name, i) else {
                 break;
             };
-            if candidate.dmPelsWidth == panel.width
+            let same = candidate.dmPelsWidth == panel.width
                 && candidate.dmPelsHeight == panel.height
                 && candidate.dmBitsPerPel == panel.bits
-                && candidate.Anonymous2.dmDisplayFlags & DM_INTERLACED == 0
+                && candidate.Anonymous2.dmDisplayFlags & DM_INTERLACED == 0;
+            if same {
+                max = max.max(candidate.dmDisplayFrequency);
+            }
+            if same
                 && let Some(index) = RATES
                     .iter()
                     .position(|&r| r == candidate.dmDisplayFrequency)
@@ -150,6 +157,7 @@ fn read() -> Result<Reading> {
             panel,
             hz: cur.dmDisplayFrequency,
             rates,
+            max: max.max(cur.dmDisplayFrequency),
         })
     }
 }
@@ -179,12 +187,20 @@ fn change(old: Reading, hz: u32) -> Result<()> {
     }
     Ok(())
 }
-#[derive(Default)]
 struct State {
     reading: Option<Reading>,
     trial: Option<(Reading, u32, Instant)>,
+    /// Automatic rate: 60 Hz on battery, the panel's maximum on AC.
     battery: bool,
-    restore: Option<Reading>,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            reading: None,
+            trial: None,
+            battery: std::env::var_os("LAZER_NO_DISPLAY_AUTO").is_none(),
+        }
+    }
 }
 thread_local! {static STATE:RefCell<State>=RefCell::default();}
 fn on_battery() -> bool {
@@ -192,9 +208,8 @@ fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0 }
 }
 fn render(w: HWND) {
-    let (r, trial, battery, restore) =
-        STATE.with_borrow(|s| (s.reading, s.trial.is_some(), s.battery, s.restore.is_some()));
-    let locked = restore || (battery && on_battery());
+    let (r, trial, battery) = STATE.with_borrow(|s| (s.reading, s.trial.is_some(), s.battery));
+    let locked = battery && on_battery();
     for &(id, _, _, _, _, caption) in CONTROLS {
         let enabled = match id {
             70..=73 => !trial && !locked && r.is_some_and(|v| v.rates[(id - 70) as usize]),
@@ -245,36 +260,40 @@ fn revert(w: HWND) -> Result<()> {
     refresh()?;
     Ok(())
 }
+/// Applies the automatic rate for the current power source: 60 Hz on
+/// battery, the panel's highest listed rate on AC. Unknown power states and
+/// rates the panel does not list are left alone.
 fn battery_sync() -> Result<()> {
-    let (enabled, restore) = STATE.with_borrow(|s| (s.battery, s.restore));
-    if !enabled && restore.is_none() {
+    if !STATE.with_borrow(|s| s.battery) {
         return Ok(());
     }
     let mut power = SYSTEM_POWER_STATUS::default();
-    if enabled && (unsafe { GetSystemPowerStatus(&mut power) } == 0 || power.ACLineStatus > 1) {
+    if unsafe { GetSystemPowerStatus(&mut power) } == 0 || power.ACLineStatus > 1 {
         return Ok(());
     }
-    if !enabled || power.ACLineStatus == 1 {
-        if let Some(old) = restore {
-            let now = refresh()?;
-            if now.panel != old.panel {
-                return Err("Panel changed. Cannot restore the original refresh rate.".into());
-            }
-            if now.hz == 60 {
-                change(now, old.hz)?;
-            }
-            STATE.with_borrow_mut(|s| s.restore = None);
-            refresh()?;
+    let now = refresh()?;
+    let want = if power.ACLineStatus == 0 {
+        if !now.rates[0] {
+            return Ok(());
         }
-    } else if restore.is_none() {
-        let now = refresh()?;
-        if now.hz != 60 && now.rates[0] {
-            change(now, 60)?;
-            STATE.with_borrow_mut(|s| s.restore = Some(now));
-            refresh()?;
+        60
+    } else {
+        now.max
+    };
+    if now.hz != want {
+        change(now, want)?;
+        let after = refresh()?;
+        if after.hz != want {
+            return Err(format!("Windows reported {} Hz after requesting {want} Hz.", after.hz));
         }
     }
     Ok(())
+}
+/// Called once after the window opens so the automatic rate takes effect.
+pub fn start(w: HWND) {
+    if let Err(e) = battery_sync() {
+        set(w, 10, &e);
+    }
 }
 fn action(w: HWND, id: i32) -> Result<()> {
     match id {
@@ -305,10 +324,14 @@ fn action(w: HWND, id: i32) -> Result<()> {
             set(
                 w,
                 10,
-                "Battery refresh preference updated for this session.",
+                if STATE.with_borrow(|s| s.battery) {
+                    "Automatic: 60 Hz on battery, highest rate when plugged in."
+                } else {
+                    "Automatic refresh rate off for this session."
+                },
             );
         }
-        70..=73 if STATE.with_borrow(|s| s.trial.is_none() && s.restore.is_none()) => {
+        70..=73 if STATE.with_borrow(|s| s.trial.is_none()) => {
             if STATE.with_borrow(|s| s.battery) && on_battery() {
                 return Err("Turn off the 60 Hz battery option to preview another rate.".into());
             }
@@ -366,7 +389,7 @@ pub fn tick(w: HWND) {
     render(w);
 }
 pub fn power_changed(w: HWND) {
-    if !STATE.with_borrow(|s| s.battery || s.restore.is_some()) {
+    if !STATE.with_borrow(|s| s.battery) {
         return;
     }
     if let Err(e) = revert(w).and_then(|_| battery_sync()) {
@@ -375,9 +398,9 @@ pub fn power_changed(w: HWND) {
     render(w);
 }
 pub fn close(w: HWND) {
+    // Only an unconfirmed preview is undone. The automatic rate stays, so a
+    // laptop on battery is not switched back to a high rate on exit.
     let _ = revert(w);
-    STATE.with_borrow_mut(|s| s.battery = false);
-    let _ = battery_sync();
 }
 pub fn chosen(id: u32) -> bool {
     STATE.with_borrow(|s| match id {
@@ -407,21 +430,21 @@ pub fn paint(dc: HDC) {
             )
         } else {
             if s.battery && on_battery() {
-                "Battery mode is active. Turn off the switch below to select another rate.".into()
+                "On battery Lazer keeps 60 Hz. Turn off Automatic below to choose another rate.".into()
             } else {
                 "Select an available rate for a 15-second preview.".into()
             }
         };
         label(dc, 68, 377, 15, MUTED, &text);
         block(dc, 68, 419, 864, 1, INPUT);
-        label(dc, 68, 452, 18, WHITE, "Use 60 Hz when on battery");
+        label(dc, 68, 452, 18, WHITE, "Automatic refresh rate");
         label(
             dc,
             68,
             485,
             15,
             MUTED,
-            "Lazer restores your previous refresh rate when you plug back in.",
+            "60 Hz on battery. The panel's highest rate when plugged in.",
         );
     });
 }
@@ -433,8 +456,8 @@ mod tests {
     fn live_panel_readonly() {
         let r = read().expect("internal panel");
         eprintln!(
-            "Internal panel {} x {}, {} Hz, availability {:?}",
-            r.panel.width, r.panel.height, r.hz, r.rates
+            "Internal panel {} x {}, {} Hz, availability {:?}, max {} Hz",
+            r.panel.width, r.panel.height, r.hz, r.rates, r.max
         );
     }
     #[test]
