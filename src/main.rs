@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 mod art;
 mod basilisk;
+mod cpu;
 mod devices;
+mod display;
 mod keep_lit;
 mod peripheral;
 mod power;
@@ -148,7 +150,7 @@ fn reload(w: HWND) -> Result<(), String> {
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
-    if (40..=53).contains(&id) {
+    if (40..=89).contains(&id) {
         return power::command(w, id);
     }
     if power::visible() && !matches!(id, 13 | 14) {
@@ -737,16 +739,35 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
     };
-    let primary = matches!(id, 12 | 30 | 44 | 53);
+    let disabled = item.itemState & 4 != 0;
+    let primary = !disabled && matches!(id, 12 | 30 | 44 | 53 | 66);
     let swatch = (20..=25).contains(&id);
     let surface = match id {
         7 | 9 | 13 | 14 | 40 => SIDEBAR,
-        34 | 38 | 41 => BG,
+        34 | 38 | 41 | 54..=56 => BG,
         _ => PANEL,
     };
     fill(dc, r, surface);
     let width = r.right;
     let height = r.bottom;
+    if matches!(id, 68 | 76) {
+        rounded(dc, 1, 1, 53, 28, 14, if chosen { GREEN } else { INPUT });
+        rounded(
+            dc,
+            if chosen { 28 } else { 5 },
+            5,
+            20,
+            20,
+            10,
+            if chosen { BG } else { WHITE },
+        );
+        if item.itemState & 16 != 0 {
+            unsafe {
+                DrawFocusRect(dc, &r);
+            }
+        }
+        return;
+    }
     if swatch {
         if text.eq_ignore_ascii_case(&field(w, active_zone(w))) || pressed {
             rounded(dc, 0, 0, width, height, 12, WHITE);
@@ -781,12 +802,30 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         }
         let mut buf = wide(&text);
         let mut rect = r;
+        if (59..=61).contains(&id) {
+            let glyph = match id {
+                59 => "\u{e9d9}",
+                60 => "\u{e708}",
+                _ => "\u{e713}",
+            };
+            icon(
+                dc,
+                width / 2 - 14,
+                16,
+                28,
+                if chosen { GREEN } else { MUTED },
+                glyph,
+            );
+            rect.top = 39;
+        }
         unsafe {
             let old = SelectObject(dc, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as _);
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(
                 dc,
-                if primary {
+                if disabled {
+                    MUTED
+                } else if primary {
                     BG
                 } else if chosen {
                     GREEN
@@ -827,12 +866,18 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
             WM_PAINT => paint(w),
+            WM_TIMER if a == display::TIMER => display::tick(w),
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP if power::slider(w, msg, b) => return 0,
             WM_TIMER if a == power::TIMER => power::tick(w),
             WM_POWERBROADCAST if a == PBT_APMPOWERSTATUSCHANGE as usize => {
                 power::power_changed(w);
+                display::power_changed(w);
                 return 1;
             }
-            WM_ENDSESSION if a != 0 => power::stop_boost(w),
+            WM_ENDSESSION if a != 0 => {
+                display::close(w);
+                power::stop_boost(w)
+            }
             WM_TIMER if a == keep_lit::TIMER => keep_lit::tick(w),
             WM_WTSSESSION_CHANGE => keep_lit::session(w, a as u32),
             WM_POWERBROADCAST if a == PBT_POWERSETTINGCHANGE as usize && b != 0 => {
@@ -888,7 +933,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=38|40..=53) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=38|40..=89) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -913,6 +958,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 return GetStockObject(DC_BRUSH) as isize;
             }
             WM_DESTROY => {
+                display::close(w);
                 power::stop_boost(w);
                 keep_lit::close(w);
                 PostQuitMessage(0)
@@ -987,19 +1033,27 @@ fn main() {
         );
         for (id, x, y, width, height, text) in [
             (40, 531, 0, 110, 54, "Power"),
-            (41, 838, 84, 126, 38, "Refresh"),
-            (42, 60, 398, 194, 46, "Auto"),
-            (43, 268, 398, 194, 46, "5 min boost"),
-            (44, 310, 486, 152, 42, "Apply fans"),
-            (53, 788, 486, 152, 42, "Apply limit"),
-            (45, 534, 350, 94, 43, "50%"),
-            (46, 638, 350, 94, 43, "55%"),
-            (47, 742, 350, 94, 43, "60%"),
-            (48, 846, 350, 94, 43, "65%"),
-            (49, 534, 403, 94, 43, "70%"),
-            (50, 638, 403, 94, 43, "75%"),
-            (51, 742, 403, 94, 43, "80%"),
-            (52, 846, 403, 94, 43, "Off"),
+            (41, 851, 82, 113, 38, "Refresh"),
+            (54, 224, 82, 142, 38, "Performance"),
+            (55, 374, 82, 110, 38, "Battery"),
+            (56, 492, 82, 110, 38, "Display"),
+            (57, 60, 211, 127, 34, "Plugged in"),
+            (58, 194, 211, 127, 34, "On battery"),
+            (59, 60, 262, 156, 90, "Balanced"),
+            (60, 226, 262, 156, 90, "Silent"),
+            (61, 392, 262, 156, 90, "Custom"),
+            (62, 60, 401, 112, 34, "Low"),
+            (63, 184, 401, 112, 34, "Medium"),
+            (64, 308, 401, 112, 34, "High"),
+            (65, 432, 401, 116, 34, "Boost"),
+            (66, 394, 510, 154, 40, "Apply mode"),
+            (67, 60, 510, 144, 40, "Restore prior"),
+            (42, 620, 355, 148, 40, "Auto"),
+            (43, 780, 355, 160, 40, "5 min boost"),
+            (44, 786, 510, 154, 40, "Apply fans"),
+            (68, 345, 203, 55, 30, "Charge limit"),
+            (45, 90, 306, 115, 40, "Limit"),
+            (53, 754, 487, 156, 42, "Apply limit"),
             (13, 268, 0, 137, 54, "Mouse DPI"),
             (38, 574, 81, 198, 40, "Keep Blade lit: Off"),
             (34, 786, 81, 186, 40, "All supported"),
@@ -1038,7 +1092,10 @@ fn main() {
             (23, 740, 299, 60, 39, SWATCHES[3]),
             (24, 812, 299, 60, 39, SWATCHES[4]),
             (25, 884, 299, 60, 39, SWATCHES[5]),
-        ] {
+        ]
+        .into_iter()
+        .chain(display::CONTROLS.iter().copied())
+        {
             let (kind, flags) = match id {
                 1 => (
                     "LISTBOX",

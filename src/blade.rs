@@ -99,9 +99,13 @@ pub trait Transport {
 }
 impl Transport for HidDevice {
     fn exchange(&self, p: Packet) -> Result<Packet> {
-        self.send_feature_report(&p).map_err(|e| e.to_string())?;
-        for _ in 0..4 {
-            sleep(Duration::from_millis(15));
+        // A competing reader can replace the reply. Retry queries only, never writes.
+        let query = p[8] & 0x80 != 0;
+        for attempt in 0..if query { 6 } else { 4 } {
+            if attempt == 0 || (query && attempt % 2 == 0) {
+                self.send_feature_report(&p).map_err(|e| e.to_string())?;
+            }
+            sleep(Duration::from_millis(if query { 5 } else { 15 }));
             let mut r = [0; 91];
             if self.get_feature_report(&mut r).map_err(|e| e.to_string())? != 91 {
                 continue;
@@ -139,7 +143,7 @@ impl Controller {
             return Err("Power controls require Blade 16 RZ09-0483.".into());
         }
         let d = open(PID)?;
-        identify(&d, TX)?;
+        identify(&d, TX).or_else(|_| identify(&d, TX))?;
         Ok(Self(d))
     }
 }

@@ -1,7 +1,7 @@
 use crate::{
-    BG, GREEN, INPUT, MUTED, WHITE, block, card, icon, label,
+    BG, GREEN, INPUT, MUTED, WHITE, block, card, cpu, display, icon, label,
     peripheral::blade::{self, Controller, Snapshot},
-    set,
+    rounded, set, wide,
 };
 use std::{
     cell::RefCell,
@@ -13,7 +13,15 @@ pub const TIMER: usize = 3;
 #[derive(Default)]
 struct State {
     visible: bool,
+    page: u32,
+    ac: bool,
+    current: Option<cpu::Policy>,
+    prior: [Option<cpu::Policy>; 2],
+    mode: Option<u32>,
+    level: Option<u32>,
+    last_limit: Option<u8>,
     snapshot: Option<Snapshot>,
+    cap: Option<u8>,
     pending: Option<(u8, u8)>,
     selected: Option<u8>,
     fan: Option<bool>,
@@ -27,7 +35,12 @@ pub fn chosen(id: u32) -> bool {
     STATE.with_borrow(|s| match id {
         40 => s.visible,
         42 | 43 => s.fan == Some(id == 43),
-        45..=52 => s.selected == Some(blade::CAPS[(id - 45) as usize]),
+        54..=56 => s.page == id,
+        57 | 58 => s.ac == (id == 57),
+        59..=61 => s.mode == Some(id),
+        62..=65 => s.mode == Some(61) && s.level == Some(id),
+        68 => limit(s) < 100,
+        70..=89 => display::chosen(id),
         _ => false,
     })
 }
@@ -49,17 +62,28 @@ pub fn show(w: HWND, on: bool) {
     }
     STATE.with_borrow_mut(|s| {
         s.visible = on;
+        s.page = 54;
+        s.ac = blade::supply().0;
+        s.mode = None;
+        s.level = None;
         s.fan = None;
         s.selected = None;
     });
     unsafe {
-        for id in 1..=53 {
+        for id in 1..=89 {
             if matches!(id, 10 | 13 | 14 | 39 | 40) {
                 continue;
             }
             let child = GetDlgItem(w, id);
             if !child.is_null() {
-                ShowWindow(child, if (id >= 41) == on { SW_SHOWNA } else { SW_HIDE });
+                ShowWindow(
+                    child,
+                    if (id >= 41) == on && (!on || belongs(id, 54)) {
+                        SW_SHOWNA
+                    } else {
+                        SW_HIDE
+                    },
+                );
             }
         }
     }
@@ -68,9 +92,29 @@ pub fn show(w: HWND, on: bool) {
     }
 }
 fn refresh() -> Result<(), String> {
-    STATE.with_borrow_mut(|s| s.snapshot = None);
-    let snapshot = Controller::connect()?.snapshot()?;
-    STATE.with_borrow_mut(|s| s.snapshot = Some(snapshot));
+    if STATE.with_borrow(|s| s.page == 55) {
+        STATE.with_borrow_mut(|s| s.cap = None);
+        let cap = Controller::connect()?.cap()?;
+        STATE.with_borrow_mut(|s| s.cap = Some(cap));
+        return Ok(());
+    }
+    STATE.with_borrow_mut(|s| {
+        s.snapshot = None;
+        s.cap = None;
+    });
+    let read = || Controller::connect()?.snapshot();
+    let snapshot = read().or_else(|e| {
+        if e == "Firmware check failed" || e.starts_with("Controller response unconfirmed") {
+            std::thread::sleep(Duration::from_millis(37));
+            read()
+        } else {
+            Err(e)
+        }
+    })?;
+    STATE.with_borrow_mut(|s| {
+        s.cap = Some(snapshot.cap);
+        s.snapshot = Some(snapshot);
+    });
     Ok(())
 }
 fn arm(w: HWND) -> Result<(), String> {
@@ -151,6 +195,7 @@ pub fn tick(w: HWND) {
         }
     }
     disarm_if_idle(w);
+    sync_controls(w);
     redraw(w);
 }
 pub fn command(w: HWND, id: i32) -> Result<(), String> {
@@ -160,14 +205,78 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
     if !visible() {
         return Ok(());
     }
-    let result = action(w, id);
+    let page = STATE.with_borrow(|s| s.page);
+    if id > 41 && !belongs(id, page) {
+        return Ok(());
+    }
+    let result = action(w, id).map_err(|e| {
+        if e == "Firmware check failed" || e.starts_with("Controller response unconfirmed") {
+            "Blade did not confirm. Close other hardware controllers and refresh before retrying."
+                .to_string()
+        } else {
+            e
+        }
+    });
+    sync_controls(w);
     disarm_if_idle(w);
     redraw(w);
     result
 }
 fn action(w: HWND, id: i32) -> Result<(), String> {
     match id {
+        54..=56 => {
+            STATE.with_borrow_mut(|s| s.page = id as u32);
+            if id == 56 {
+                return display::command(w, 69);
+            }
+            if id == 54 {
+                read_policy();
+            }
+            if id == 54 || STATE.with_borrow(|s| s.cap.is_none()) {
+                refresh()?;
+            }
+            set(
+                w,
+                10,
+                "Select a setting and apply to change it. Refresh updates the readings.",
+            );
+        }
+        57 | 58 => {
+            STATE.with_borrow_mut(|s| s.ac = id == 57);
+            read_policy();
+            set(
+                w,
+                10,
+                "Changes apply to the selected power source in your current Windows power plan.",
+            );
+        }
+        59..=65 => {
+            STATE.with_borrow_mut(|s| {
+                if id >= 62 {
+                    s.mode = Some(61);
+                    s.level = Some(id as u32);
+                } else {
+                    s.mode = Some(id as u32);
+                }
+            });
+            set(
+                w,
+                10,
+                "Review the CPU settings below. Apply mode updates your Windows power plan.",
+            );
+        }
+        66 | 67 => apply_policy(w, id == 67)?,
+        70..=89 => return display::command(w, id),
         40 | 41 => {
+            if STATE.with_borrow(|s| s.page == 56) {
+                return display::command(w, 69);
+            }
+            read_policy();
+            STATE.with_borrow_mut(|s| {
+                s.selected = None;
+                s.fan = None;
+            });
+
             refresh()?;
             set(
                 w,
@@ -217,18 +326,52 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
                 },
             );
         }
-        45..=52 => {
-            if STATE.with_borrow(|s| s.pending.is_some()) {
-                return Err("Checking the last charge limit change.".into());
+        68 => {
+            let next = STATE.with_borrow(|s| {
+                if limit(s) < 100 {
+                    100
+                } else {
+                    s.last_limit.unwrap_or(60)
+                }
+            });
+            choose_limit(w, next)?;
+        }
+        45 => {
+            let pick = unsafe {
+                let menu = CreatePopupMenu();
+                if menu.is_null() {
+                    return Err("Could not open limit menu.".into());
+                }
+                for cap in &blade::CAPS[..7] {
+                    AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        *cap as usize,
+                        wide(&format!("{cap}%")).as_ptr(),
+                    );
+                }
+                let mut pos = Default::default();
+                GetWindowRect(GetDlgItem(w, 45), &mut pos);
+                let picked = TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY,
+                    pos.left,
+                    pos.bottom,
+                    0,
+                    w,
+                    std::ptr::null(),
+                );
+                DestroyMenu(menu);
+                picked
+            };
+            if pick > 0 {
+                choose_limit(w, pick as u8)?;
             }
-            STATE.with_borrow_mut(|s| s.selected = Some(blade::CAPS[(id - 45) as usize]));
-            set(
-                w,
-                10,
-                "Apply limit changes the charge ceiling stored on the laptop.",
-            );
         }
         53 => {
+            if STATE.with_borrow(|s| s.cap.is_none()) {
+                return Err("Refresh the charge reading first.".into());
+            }
             let cap = STATE
                 .with_borrow(|s| s.selected)
                 .ok_or("Select a charge limit or Off first.")?;
@@ -249,112 +392,342 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn paint(dc: HDC) {
-    block(dc, 0, 55, 1000, 593, BG);
-    label(dc, 38, 79, 26, WHITE, "Blade 16");
-    label(
-        dc,
-        39,
-        117,
-        14,
-        MUTED,
-        "2023   ·   RZ09-0483   ·   Experimental controls",
-    );
-    label(dc, 596, 94, 16, WHITE, &blade::supply().1);
-    for x in [36, 510] {
-        card(dc, x, 159, 454, 409);
+
+fn belongs(id: i32, page: u32) -> bool {
+    match id {
+        41 | 54..=56 => true,
+        42..=44 | 57..=67 => page == 54,
+        45 | 53 | 68 => page == 55,
+        70..=89 => page == 56,
+        _ => false,
     }
-    STATE.with_borrow(|s| {
-        icon(dc, 60, 186, 19, GREEN, "\u{e9d9}");
-        icon(dc, 534, 186, 19, GREEN, "\u{e83f}");
-        let snap = s.snapshot.as_ref();
-        label(dc, 90, 181, 19, WHITE, "Cooling");
-        for i in 0..2 {
-            let x = 60 + i as i32 * 208;
-            label(
-                dc,
-                x,
-                230,
-                13,
-                MUTED,
-                if i == 0 {
-                    "FAN 1   /   RPM"
+}
+fn sync_controls(w: HWND) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    if !visible() {
+        return;
+    }
+    let (page, cap, ready, restore) = STATE.with_borrow(|s| {
+        (
+            s.page,
+            limit(s),
+            s.pending.is_none() && s.cap.is_some(),
+            s.prior[s.ac as usize].is_some(),
+        )
+    });
+    unsafe {
+        for id in 41..=89 {
+            let child = GetDlgItem(w, id);
+            if child.is_null() {
+                continue;
+            }
+            ShowWindow(
+                child,
+                if belongs(id, page) {
+                    SW_SHOWNA
                 } else {
-                    "FAN 2   /   RPM"
+                    SW_HIDE
                 },
             );
-            let speed = snap.map_or("--".into(), |r| r.rpm[i].to_string());
-            label(dc, x, 251, 34, WHITE, &speed);
-            block(dc, x, 302, 184, 4, INPUT);
-            if let Some(r) = snap {
-                block(
-                    dc,
-                    x,
-                    302,
-                    (r.rpm[i] as i32 * 184 / 6000).min(184),
-                    4,
-                    GREEN,
-                );
-                label(
-                    dc,
-                    x,
-                    316,
-                    15,
-                    MUTED,
-                    if r.manual[i] {
-                        "Manual"
-                    } else {
-                        "Firmware Auto"
-                    },
-                );
+        }
+        EnableWindow(GetDlgItem(w, 67), restore as i32);
+        let (cpu, fan) =
+            STATE.with_borrow(|s| (s.current.is_some() && desired(s).is_some(), s.fan.is_some()));
+        EnableWindow(GetDlgItem(w, 66), cpu as i32);
+        EnableWindow(GetDlgItem(w, 44), fan as i32);
+        let changed = STATE.with_borrow(|s| s.selected.is_some() && s.selected != s.cap);
+        EnableWindow(GetDlgItem(w, 53), (ready && changed) as i32);
+        for id in [45, 68] {
+            EnableWindow(GetDlgItem(w, id), (ready && (id != 45 || cap < 100)) as i32);
+        }
+    }
+    let caption = if STATE.with_borrow(|s| s.cap.is_none()) {
+        "--".into()
+    } else if cap == 100 {
+        "Off".into()
+    } else {
+        format!("{cap}%    \u{25be}")
+    };
+    set(w, 45, &caption);
+}
+fn read_policy() {
+    let ac = STATE.with_borrow(|s| s.ac);
+    let policy = cpu::read(ac).ok();
+    STATE.with_borrow_mut(|s| {
+        s.current = policy;
+        s.mode = None;
+        s.level = None;
+        if let Some(p) = policy {
+            match (p.max, p.boost) {
+                (100, 0) => s.mode = Some(59),
+                (60, 0) => s.mode = Some(60),
+                values => {
+                    s.level = (62..=65).find(|i| level(*i) == values);
+                    s.mode = Some(61);
+                }
             }
         }
-        label(
-            dc,
-            60,
-            368,
-            14,
-            WHITE,
-            "Boost requests 5,000 RPM for both fans on AC power.",
-        );
-        let info = if let Some(end) = s.expires {
-            let n = end.saturating_duration_since(Instant::now()).as_secs();
-            format!("Auto in {}:{:02}", n / 60, n % 60)
-        } else {
-            "Auto restores firmware control.".into()
-        };
-        label(dc, 60, 499, 14, MUTED, &info);
-        label(dc, 564, 181, 19, WHITE, "Battery");
-        label(dc, 534, 230, 13, MUTED, "ACTIVE CHARGE LIMIT");
-        let limit = snap.map_or("--".into(), |r| {
-            if r.cap == 100 {
-                "Off".into()
-            } else {
-                format!("{}%", r.cap)
+    });
+}
+fn level(id: u32) -> (u32, u32) {
+    match id {
+        62 => (50, 0),
+        63 => (75, 0),
+        64 => (100, 0),
+        _ => (100, 1),
+    }
+}
+fn desired(s: &State) -> Option<(u32, u32)> {
+    match s.mode {
+        Some(59) => Some((100, 0)),
+        Some(60) => Some((60, 0)),
+        Some(61) => s.level.map(level),
+        _ => None,
+    }
+}
+fn apply_policy(w: HWND, restore: bool) -> Result<(), String> {
+    let (ac, before, prior, target) =
+        STATE.with_borrow(|s| (s.ac, s.current, s.prior[s.ac as usize], desired(s)));
+    let before = before.ok_or("Windows CPU settings unavailable. Refresh to retry.")?;
+    let (max, boost) = if restore {
+        let p = prior.ok_or("No prior mode in this session.")?;
+        if !before.same_plan(p) {
+            return Err("Switch back to the original Windows power plan first.".into());
+        }
+        (p.max, p.boost)
+    } else {
+        target.ok_or("Choose a CPU level first.")?
+    };
+    if (max, boost) == (before.max, before.boost) {
+        return Err("Already active. No change sent.".into());
+    }
+    let now = cpu::apply(ac, before, max, boost)?;
+    STATE.with_borrow_mut(|s| {
+        s.prior[ac as usize] = if restore { None } else { Some(before) };
+        s.current = Some(now);
+    });
+    if restore {
+        read_policy();
+    }
+    set(
+        w,
+        10,
+        "Windows CPU settings verified. This change persists in the active power plan.",
+    );
+    Ok(())
+}
+fn limit(s: &State) -> u8 {
+    s.selected.or(s.cap).unwrap_or(100)
+}
+fn choose_limit(w: HWND, next: u8) -> Result<(), String> {
+    STATE.with_borrow_mut(|s| {
+        if s.cap.is_none() || s.pending.is_some() {
+            return Err("Refresh the charge reading first.".to_string());
+        }
+        let old = limit(s);
+        if old < 100 && blade::CAPS.contains(&old) {
+            s.last_limit = Some(old);
+        }
+        s.selected = Some(next);
+        Ok(())
+    })?;
+    set(
+        w,
+        10,
+        "Preview only. Apply limit saves this setting to your Blade.",
+    );
+    Ok(())
+}
+fn slider_value(x: i32) -> u8 {
+    (((x.clamp(500, 746) - 500 + 20) / 41) * 5 + 50) as u8
+}
+pub fn slider(w: HWND, msg: u32, b: isize) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let x = b as i16 as i32;
+    let y = (b >> 16) as i16 as i32;
+    unsafe {
+        if msg == WM_LBUTTONDOWN {
+            if !(90..=910).contains(&x)
+                || !(366..=404).contains(&y)
+                || !STATE.with_borrow(|s| {
+                    s.visible && s.page == 55 && s.pending.is_none() && limit(s) < 100
+                })
+            {
+                return false;
             }
-        });
-        label(dc, 534, 251, 34, WHITE, &limit);
-        label(
-            dc,
-            534,
-            311,
-            14,
-            MUTED,
-            "Off removes the charge cap. This setting persists.",
-        );
-        label(
-            dc,
-            534,
-            499,
-            14,
-            MUTED,
-            if s.pending.is_some() {
-                "Checking controller..."
-            } else {
-                "Select a limit, then apply."
-            },
-        );
+            SetCapture(w);
+        } else if GetCapture() != w {
+            return false;
+        }
+        if msg == WM_LBUTTONUP {
+            ReleaseCapture();
+        }
+    }
+    if STATE.with_borrow(|s| s.visible && s.page == 55 && limit(s) != slider_value(x))
+        && choose_limit(w, slider_value(x)).is_ok()
+    {
+        sync_controls(w);
+        redraw(w);
+    }
+    true
+}
+pub fn paint(dc: HDC) {
+    block(dc, 0, 55, 1000, 593, BG);
+    label(dc, 36, 82, 24, WHITE, "Blade 16");
+    label(dc, 623, 92, 14, MUTED, &blade::supply().1);
+    STATE.with_borrow(|s| match s.page {
+        55 => battery(dc, s),
+        56 => display::paint(dc),
+        _ => performance(dc, s),
     });
     block(dc, 0, 598, 1000, 1, INPUT);
     icon(dc, 18, 617, 16, MUTED, "\u{e946}");
+}
+fn performance(dc: HDC, s: &State) {
+    card(dc, 36, 150, 536, 425);
+    card(dc, 596, 150, 368, 425);
+    label(dc, 60, 169, 19, GREEN, "Performance modes");
+    label(dc, 60, 368, 15, WHITE, "CPU");
+    let actual = s
+        .current
+        .map_or("Windows settings unavailable".into(), |p| {
+            format!(
+                "Current   {}% max   /   Boost {}",
+                p.max,
+                if p.boost == 0 { "off" } else { "on" }
+            )
+        });
+    label(dc, 228, 370, 14, MUTED, &actual);
+    let preview = desired(s).map_or("Select a CPU level".into(), |(max, boost)| {
+        format!(
+            "{}% maximum   /   Boost {}",
+            max,
+            if boost == 0 { "off" } else { "on" }
+        )
+    });
+    label(dc, 60, 451, 15, WHITE, &preview);
+    label(
+        dc,
+        60,
+        475,
+        14,
+        MUTED,
+        "Updates the Windows power plan for the selected power source.",
+    );
+    label(dc, 620, 169, 19, GREEN, "Cooling");
+    for i in 0..2 {
+        let x = 620 + i as i32 * 160;
+        label(
+            dc,
+            x,
+            219,
+            14,
+            MUTED,
+            if i == 0 {
+                "Fan 1   /   RPM"
+            } else {
+                "Fan 2   /   RPM"
+            },
+        );
+        let rpm = s
+            .snapshot
+            .as_ref()
+            .map_or("--".into(), |v| v.rpm[i].to_string());
+        label(dc, x, 241, 32, WHITE, &rpm);
+        rounded(dc, x, 291, 144, 5, 2, INPUT);
+        if let Some(v) = &s.snapshot {
+            let n = (v.rpm[i] as i32 * 144 / 6000).min(144);
+            if n > 0 {
+                rounded(dc, x, 291, n, 5, 2, GREEN);
+            }
+            label(
+                dc,
+                x,
+                305,
+                14,
+                MUTED,
+                if v.manual[i] {
+                    "Manual"
+                } else {
+                    "Firmware auto"
+                },
+            );
+        }
+    }
+    label(
+        dc,
+        620,
+        417,
+        15,
+        WHITE,
+        "Boost requests 5,000 RPM on AC power.",
+    );
+    label(
+        dc,
+        620,
+        443,
+        14,
+        MUTED,
+        "Auto returns both fans to firmware control.",
+    );
+    if let Some(end) = s.expires {
+        let n = end.saturating_duration_since(Instant::now()).as_secs();
+        label(
+            dc,
+            620,
+            520,
+            15,
+            GREEN,
+            &format!("Auto in {}:{:02}", n / 60, n % 60),
+        );
+    }
+}
+fn battery(dc: HDC, s: &State) {
+    card(dc, 36, 150, 928, 425);
+    label(dc, 90, 204, 20, GREEN, "Battery health optimizer");
+    label(
+        dc,
+        90,
+        258,
+        17,
+        WHITE,
+        "Charging stops when the battery reaches the selected limit.",
+    );
+    let cap = limit(s);
+    let on = cap < 100;
+    let c = if on { GREEN } else { MUTED };
+    rounded(dc, 90, 382, 820, 8, 4, INPUT);
+    rounded(dc, 500, 382, 246, 8, 4, 0x746e66);
+    if on {
+        let x = 90 + 82 * cap.clamp(50, 80) as i32 / 10;
+        rounded(dc, 500, 382, (x - 500).max(1), 8, 4, c);
+        rounded(dc, x - 11, 375, 22, 22, 11, c);
+    }
+    for (x, t) in [(90, "0"), (491, "50"), (737, "80"), (884, "100%")] {
+        label(dc, x, 410, 15, MUTED, t);
+    }
+    let active = s.cap.map_or("Unavailable".into(), |cap| {
+        if cap == 100 {
+            "Off".into()
+        } else {
+            format!("{}%", cap)
+        }
+    });
+    label(dc, 90, 481, 16, WHITE, &format!("Active limit   {active}"));
+    label(
+        dc,
+        90,
+        510,
+        14,
+        MUTED,
+        "Choose 50% to 80% in 5% steps. Turning this off removes the cap.",
+    );
+}
+#[test]
+fn slider_snaps_and_clamps() {
+    for i in 0..=6 {
+        assert_eq!(slider_value(500 + i * 41), 50 + i as u8 * 5);
+    }
+    assert_eq!(slider_value(-100), 50);
+    assert_eq!(slider_value(999), 80);
 }

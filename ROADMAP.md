@@ -42,6 +42,17 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Provide a charge cap of Off or 50–80% in 5% steps.
 - Keep fan and charge controls on separate cards with explicit **Apply** actions. Read and inspect displayed settings first; apply only when deliberately testing a change.
 
+## 0.7 - Power pages
+
+- Provide AC and battery CPU presets through the Windows power plan, with separate cooling controls.
+- Show the active charge cap, switch and slider. Preview panel refresh rates with a timed revert.
+
+## Next - Macros and RGB profiles
+
+- Add a local macro editor with explicit key actions, delays, playback and an emergency stop.
+- Save named lighting scenes with independent zone colors and brightness per device. Preview before applying and skip disconnected devices.
+- Keep edits in memory until Save and verify idle disk activity stays at zero.
+
 ## 1.0 · Windows release
 
 - Package the app and document supported Windows versions and device capabilities.
