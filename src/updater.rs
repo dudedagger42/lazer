@@ -123,27 +123,52 @@ fn install(release: &Release) -> Outcome {
         Err(e) => Outcome::Failed(e),
     }
 }
+/// Lazer is a few MB; anything far bigger is not a Lazer release.
+const MAX_DOWNLOAD: usize = 64 << 20;
 fn old_path(exe: &Path) -> PathBuf {
     let mut s = exe.as_os_str().to_owned();
     s.push(".old");
     PathBuf::from(s)
 }
-/// Puts `bytes` at `exe` (the running program), keeps the old one as
-/// `<exe>.old` and starts the new one. Restores the original on failure.
+/// The new exe to start once this instance has fully shut down.
+static RELAUNCH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// Puts `bytes` at `exe` (the running program) and keeps the old one as
+/// `<exe>.old`. The update is fully written to `<exe>.new` first, so a crash
+/// or kill at any point leaves a complete exe at the original path or
+/// beside it. Restores the original on failure.
 fn swap(exe: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
     let old = old_path(exe);
+    let mut s = exe.as_os_str().to_owned();
+    s.push(".new");
+    let new = PathBuf::from(s);
+    let written = std::fs::File::create(&new).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("could not write the update: {e}"));
+    }
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old).map_err(|e| format!("could not move Lazer aside: {e}"))?;
-    let restore = |e: String| {
-        let _ = std::fs::remove_file(exe);
+    if let Err(e) = std::fs::rename(exe, &old) {
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("could not move Lazer aside: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&new, exe) {
         let _ = std::fs::rename(&old, exe);
-        e
-    };
-    std::fs::write(exe, bytes).map_err(|e| restore(format!("could not write the update: {e}")))?;
-    std::process::Command::new(exe)
-        .spawn()
-        .map_err(|e| restore(format!("could not start the update: {e}")))?;
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("could not put the update in place: {e}"));
+    }
+    *RELAUNCH.lock().unwrap() = Some(exe.to_path_buf());
     Ok(())
+}
+/// Called last in WM_DESTROY, after the session is saved and devices are
+/// released, so the new instance never overlaps this one.
+pub fn relaunch() {
+    if let Some(exe) = RELAUNCH.lock().unwrap().take() {
+        let _ = std::process::Command::new(exe).spawn();
+    }
 }
 /// At startup: removes the `<exe>.old` a previous update left behind.
 pub fn cleanup() {
@@ -293,6 +318,9 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
                 break;
             }
             body.extend_from_slice(&buf[..read as usize]);
+            if body.len() > MAX_DOWNLOAD {
+                return Err("the download is larger than expected.".into());
+            }
         }
         Ok(body)
     }
@@ -426,6 +454,15 @@ mod tests {
         let exe = dir.join("missing.exe");
         assert!(swap(&exe, b"new").is_err());
         assert!(!old_path(&exe).exists());
+        assert!(!dir.join("missing.exe.new").exists());
+        // A successful swap: new bytes in place, old kept, nothing half-written left.
+        let exe = dir.join("lazer.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        swap(&exe, b"new").unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
+        assert!(!dir.join("lazer.exe.new").exists());
+        RELAUNCH.lock().unwrap().take();
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

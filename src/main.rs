@@ -1194,6 +1194,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 display::close(w);
                 power::stop_boost(w);
                 keep_lit::close(w);
+                updater::relaunch();
                 PostQuitMessage(0)
             }
             _ => return DefWindowProcW(w, msg, a, b),
