@@ -1,0 +1,82 @@
+"""Bake each device photo into base.png (unlit RGBA) + light.png (RGBA lightmap).
+lightmap R = how much LED light shows (legends, rings, edges), G = LED index for R,
+B = glow strength (between keys and around the device), A = LED index for B.
+LED index is local to the device (0..n-1); 255 = none."""
+import json, cv2, numpy as np
+from PIL import Image, ImageFilter
+PAD=28
+def load(p): return np.array(Image.open(p).convert("RGBA"))
+def padded(a,v=0):
+    return cv2.copyMakeBorder(a,PAD,PAD,PAD,PAD,cv2.BORDER_CONSTANT,value=v)
+def nearest(seeds_img):
+    """Label every pixel with the value of the nearest seed pixel (seeds: 255=none)."""
+    free=(seeds_img==255).astype(np.uint8)
+    _,lab=cv2.distanceTransformWithLabels(free,cv2.DIST_L2,5,labelType=cv2.DIST_LABEL_PIXEL)
+    ys,xs=np.nonzero(free==0); vals=np.zeros(lab.max()+1,np.uint8)+255
+    # label ids are assigned to zero pixels in raster order
+    order=np.argsort(ys*free.shape[1]+xs)
+    vals[1:len(order)+1]=seeds_img[ys[order],xs[order]]
+    return vals[lab]
+def blur(m,s): return cv2.GaussianBlur(m.astype(np.float32),(0,0),s)
+def save(name, base_rgba, light, light_zone, glow, glow_zone, meta):
+    Image.fromarray(padded(base_rgba)).save(f"out/{name}.png")
+    lm=np.dstack([light,light_zone,glow,glow_zone]).astype(np.uint8)
+    Image.fromarray(lm,"RGBA").save(f"out/{name}-light.png")
+    json.dump(meta,open(f"out/{name}.json","w"))
+def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None):
+    b=load(base); H,W=b.shape[:2]
+    lg=padded(np.array(Image.open(legend)))
+    zone=np.full((H+2*PAD,W+2*PAD),255,np.uint8)
+    for i,x0,y0,x1,y1,_ in keys:
+        zone[y0+PAD+inset:y1+PAD-inset,x0+PAD+inset:x1+PAD-inset]=i-first
+    keys_area=(zone!=255).astype(np.float32)
+    light_zone=np.where(lg>0,nearest(zone),255)
+    near=nearest(zone)
+    edge=np.clip(blur(keys_area,5)-keys_area,0,1)*between
+    glow=np.clip(blur(lg,3)/255*0.5+edge,0,1)
+    a=padded(b[...,3])
+    glow_zone=near.copy()
+    if outline_leds:
+        # Underglow around the silhouette, owned by the nearest perimeter LED.
+        seeds=np.full_like(zone,255)
+        for i,x,y in outline_leds: cv2.circle(seeds,(int(x)+PAD,int(y)+PAD),3,int(i-first),-1)
+        ring=np.clip(blur(a,10)/255*(1-a/255)*2.2,0,1)
+        gz=nearest(seeds)
+        glow_zone=np.where(ring>glow,gz,glow_zone); glow=np.maximum(glow,ring)
+    save(name,b,lg,light_zone,(glow*255).astype(np.uint8),glow_zone,{"first":first})
+import os; os.makedirs("out",exist_ok=True)
+Z=json.load(open("dev/zones-keys.json"))
+# Huntsman underglow LEDs: canvas strips mapped through the same fit as the keys.
+L=[json.loads(l) for l in open("dev/layout.jsonl")]
+fx=lambda x: 5+(x-215)*1142/204; fy=lambda y: 24+(y-177)*314/56
+hu=[(i,fx(x+w/2),fy(y+h/2)) for i,x,y,w,h,n in L if 135<=i<201]
+keyboard("huntsman","dev/huntsman-base.png","dev/huntsman-legend.png",Z["huntsman"],3,3,2.2,hu)
+keyboard("blade","dev/blade-base.png","dev/blade-legend.png",Z["blade"],216,0,1.4)
+# Basilisk: wheel 0, logo 1, underglow 2.
+b=load("dev/basilisk-base.png"); H,W=b.shape[:2]
+wheel=padded(np.array(Image.open("dev/basilisk-wheel.png"))); logo=padded(np.array(Image.open("dev/basilisk-logo.png")))
+light=np.maximum(wheel,logo); lz=np.where(wheel>=logo,0,1).astype(np.uint8); lz[light==0]=255
+a=padded(b[...,3]).astype(np.float32)
+ring=np.clip(blur(a,10)/255*(1-a/255)*2.2,0,1)
+inner=np.clip(blur(light,3)/255*0.5,0,1)
+glow=np.maximum(ring,inner); gz=np.where(ring>=inner,2,np.where(blur(wheel,3)>=blur(logo,3),0,1)).astype(np.uint8)
+save("basilisk",b,light,lz,(glow*255).astype(np.uint8),gz,{"first":0})
+# Firefly: 15 edge LEDs around the rounded edge, logo shares the nearest LED.
+b=load("dev/firefly-base.png"); H,W=b.shape[:2]; fz=json.load(open("dev/firefly-zones.json"))
+a=padded(b[...,3])
+body=(a>128).astype(np.uint8)
+band=body-cv2.erode(body,np.ones((3,3),np.uint8),iterations=4)
+# No LEDs on the cable side between the corners.
+ys,xs=np.nonzero(body); top=ys.min()
+band[:top+14,int(xs.min()+0.12*(xs.max()-xs.min())):int(xs.max()-0.12*(xs.max()-xs.min()))]=0
+seeds=np.full(a.shape,255,np.uint8)
+for i,x0,y0,x1,y1 in fz["edges"]:
+    cv2.rectangle(seeds,(x0+PAD,y0+PAD),(x1+PAD,y1+PAD),int(i-201),-1)
+near=nearest(seeds)
+logo=padded(np.array(Image.open("dev/firefly-logo.png")))
+light=np.maximum(band*200,logo).astype(np.uint8)
+lz=np.where(light>0,near,255).astype(np.uint8)
+ring=np.clip(blur(band*255,8)/255*(1-a/255)*3.0,0,1)
+glow=np.maximum(ring,np.clip(blur(logo,3)/255*0.5,0,1))
+save("firefly",b,light,lz,(glow*255).astype(np.uint8),near,{"first":201})
+print("baked")

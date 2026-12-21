@@ -368,3 +368,14 @@ mod tests {
         assert!(hit((20, 120, 178, 500), 100, (-350, 0)).is_empty());
     }
 }
+/// Writes every LED's canvas box as JSON lines; used to fit device photos.
+#[test]
+#[ignore = "dev tool: dumps the LED layout"]
+fn dump_layout() {
+    let mut out = String::new();
+    shapes(
+        |_, _, _| {},
+        |i, [x, y, w, h], name| out += &format!("[{i},{x},{y},{w},{h},{name:?}]\n"),
+    );
+    std::fs::write(std::env::var("LAYOUT_OUT").unwrap(), out).unwrap();
+}
