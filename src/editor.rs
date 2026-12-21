@@ -190,12 +190,15 @@ impl Editor {
         }
     }
     pub fn zoom_to(&mut self, to: i32) {
+        self.zoom_at(to, 0, 0);
+    }
+    pub fn zoom_at(&mut self, to: i32, x: i32, y: i32) {
         let to = to.clamp(100, 400);
-        self.pan = if to == 100 {
-            (0, 0)
-        } else {
-            (self.pan.0 * to / self.zoom, self.pan.1 * to / self.zoom)
+        let axis = |cursor: i32, offset: i32, half: i32| {
+            let limit = (to - 100) * half / 100;
+            (cursor - ((cursor - offset) * to) / self.zoom).clamp(-limit, limit)
         };
+        self.pan = (axis(x, self.pan.0, 310), axis(y, self.pan.1, 230));
         self.zoom = to;
     }
 }
@@ -236,5 +239,31 @@ mod tests {
         assert_eq!(e.count(), 2);
         assert!(e.selected[3] && e.selected[311]);
         assert_eq!(e.frame()[311], 255);
+    }
+}
+
+#[test]
+fn zoom_tracks_pointer() {
+    let mut e = Editor::new();
+    e.zoom_at(200, -240, 50);
+    assert_eq!(e.pan, (240, -50));
+    e.zoom_at(100, -240, 50);
+    assert_eq!(e.pan, (0, 0));
+}
+
+#[test]
+fn full_selection_moves_every_led_over_time() {
+    let mut e = Editor::new();
+    e.add(2).unwrap();
+    for i in canvas::hit((180, 136, 799, 595), 100, (0, 0)) {
+        e.selected[i] = true;
+    }
+    e.include();
+    e.paused = Some(0.);
+    let first = e.frame();
+    e.paused = Some(0.35);
+    let next = e.frame();
+    for i in 0..COUNT {
+        assert_ne!(first[i], next[i], "LED {i} froze");
     }
 }

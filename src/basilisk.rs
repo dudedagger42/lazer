@@ -73,7 +73,7 @@ fn decode(p: &Report) -> Result<(u16, u16), String> {
 
 // One row of 13 RGB LEDs. The strip occupies the last eleven columns.
 // The HID report ID accounts for the extra byte before the protocol header.
-fn lighting_reports(colors: [u32; 3]) -> [Report; 2] {
+pub(crate) fn lighting_reports(colors: [u32; 3]) -> [Report; 2] {
     let mut frame = [0; 91];
     frame[2] = 0x1f;
     frame[6..9].copy_from_slice(&[44, 0x0f, 3]);
@@ -125,6 +125,10 @@ impl Basilisk {
         info.open_device(&api)
             .map(Self)
             .map_err(|e| format!("Cannot open Basilisk: {e}"))
+    }
+    pub fn into_lighting_handle(self) -> Result<HidDevice, String> {
+        self.read()?;
+        Ok(self.0)
     }
     pub fn lighting(&self, colors: [u32; 3]) -> Result<&'static str, String> {
         self.read()?;

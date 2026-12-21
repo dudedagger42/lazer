@@ -2,16 +2,16 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.9 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
+**0.9.1 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
 
 ## Lighting studio
 
 - **Base** edits an individual device profile or a shared color arrangement through All supported.
-- **Advanced** opens a shared canvas for the Blade, Huntsman, Basilisk and Firefly. Add an effect at bottom left, then drag across keys or LEDs. The device list selects whole devices and Quick selections offers groups. Use Ctrl to combine selections. Zoom with + and - and right-drag to pan.
+- **Advanced** opens a shared canvas for the Blade, Huntsman, Basilisk and Firefly. Add an effect at bottom left, then drag across keys or LEDs. The device list selects whole devices and Quick selections offers groups. Use Ctrl to combine selections. Use the wheel over the canvas to zoom at the pointer, or use + and -. Right-drag to pan. Maximize the window or press F11 for fullscreen. Esc restores the prior layout.
 - Select an existing layer to highlight its assigned LEDs, including after Load. New selections add LEDs to the layer. Clear selected removes the selected LEDs from it. Reorder, hide or delete layers using the controls underneath. The top visible assignment wins. Up to eight layers are supported.
 - Use the right panel for colors and speed. Wave also has width and angle. White on Wave and Wheel selects the rainbow palette. Cycle follows its own palette. Pause freezes the preview.
-- Save stores the layers locally. Legacy three-zone scenes load as a Static layer. Apply frame sends the current preview once. Live streams animated lighting only in Advanced and drops frames when devices are busy. Stop or leave Advanced to end playback. The devices retain the last frame. No lighting output starts on load.
-- Device layouts are approximate. LED addresses, key alignment and live animation speed still need physical verification. Close competing RGB controllers before testing.
+- Save stores the layers locally. Legacy three-zone scenes load as a Static layer. Run effect streams lighting while Advanced is open. Still and Apply frame send only one frame. Each device skips frames independently when busy. Unconfirmed means the hardware did not acknowledge a frame. A failed device stops independently. Stop or leave Advanced to end playback. The devices retain the last frame. No lighting output starts on load.
+- For scenes created in 0.9, select the Wave layer and click the keyboard name to include any missing matrix positions. Device layouts are approximate. LED addresses, key alignment and live animation speed still need physical verification. Close competing RGB controllers before testing.
 
 ## Power
 

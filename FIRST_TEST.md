@@ -1,6 +1,6 @@
-# First test: 0.9 preview (Windows)
+# First test: 0.9.1 preview (Windows)
 
-Open **Devices** and check the connected cards. In **Lighting > Advanced**, add Wave, drag across several keys and choose a color. Switch to Static and back to Wave. Check that the same keys are highlighted. Save a scene, change the preview, then load it again. Apply frame and Live are optional and change hardware lighting.
+Open **Devices** and check the connected cards. In **Lighting > Advanced**, add Wave, drag across several keys and choose a color. Switch to Static and back to Wave. Check that the same keys are highlighted. Save a scene, change the preview, then load it again. Test the mouse wheel and drag selection at fullscreen with F11. Use Esc to restore. Run effect, Still and Apply frame are optional and change hardware lighting.
 
 ## 0.9 experimental power preview: Blade 16 (2023)
 

@@ -179,6 +179,9 @@ pub fn stop_boost(w: HWND) {
     }
     redraw(w);
 }
+pub fn needs_controller() -> bool {
+    STATE.with_borrow(|s| s.owns_max || s.expires.is_some())
+}
 pub fn power_changed(w: HWND) {
     if !blade::supply().0 {
         stop_boost(w)

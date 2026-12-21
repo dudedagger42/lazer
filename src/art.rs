@@ -157,7 +157,7 @@ pub fn mouse(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
         info.bmiHeader.biHeight = -222;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
-        SetDIBitsToDevice(
+        StretchDIBits(
             dc,
             x,
             y,
@@ -165,11 +165,12 @@ pub fn mouse(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
             222,
             0,
             0,
-            0,
+            170,
             222,
             dib.as_ptr().cast(),
             &info,
             DIB_RGB_COLORS,
+            SRCCOPY,
         );
     }
 }

@@ -67,6 +67,7 @@ fn shapes(mut part: impl FnMut(Box2, i32, u32), mut led: impl FnMut(usize, Box2,
         if laptop {
             add(0, 13, 117, 9, "Pr");
             add(0, 14, 126, 9, "Del");
+            add(0, 15, 135, 9, "Pwr");
         }
         for (r, col, start, letters) in [
             (1, 0, 0, "~ 1 2 3 4 5 6 7 8 9 0 - ="),
@@ -95,9 +96,29 @@ fn shapes(mut part: impl FnMut(Box2, i32, u32), mut led: impl FnMut(usize, Box2,
             (5, 12, 111, 11, if laptop { "<" } else { "Menu" }),
             (5, 13, 122, 13, if laptop { ">" } else { "Ctrl" }),
         ] {
-            add(r, c, dx, w, s);
+            if !laptop || r != 5 {
+                add(r, c, dx, w, s);
+            }
         }
-        if !laptop {
+        if laptop {
+            for (col, dx, width, name) in [
+                (0, 0, 9, "Ctrl"),
+                (1, 9, 9, "Fn"),
+                (2, 18, 9, "Win"),
+                (3, 27, 9, "Alt"),
+                (6, 36, 54, "Space"),
+                (10, 90, 9, "Alt"),
+                (11, 99, 9, "Fn"),
+                (12, 108, 9, "Ctrl"),
+                (13, 117, 9, "<"),
+                (15, 135, 9, ">"),
+            ] {
+                add(5, col, dx, width, name);
+            }
+            // The vertical arrows share one key-height on this chassis.
+            led(index + 4 * pitch + 15, [x + 126, y + 45, 8, 4], "^");
+            led(index + 5 * pitch + 14, [x + 126, y + 49, 8, 4], "v");
+        } else {
             for (row, names) in [
                 (0, "Pr Sc Pa"),
                 (1, "Ins Ho Pg"),
@@ -159,6 +180,16 @@ fn shapes(mut part: impl FnMut(Box2, i32, u32), mut led: impl FnMut(usize, Box2,
 
 pub fn positions() -> Vec<(f32, f32)> {
     let mut points = vec![(0.5, 0.5); 312];
+    // Some keycaps occupy multiple matrix columns. Give every address a
+    // physical fallback before refining the centers of drawn keycaps.
+    for (base, cols, x, y, width) in [(216, 16, 36., 193., 144.), (3, 22, 215., 177., 207.)] {
+        for i in 0..6 * cols {
+            points[base + i] = (
+                (x + (i % cols) as f32 * width / cols as f32 + 4.) / 620.,
+                (y + 9. * (i / cols) as f32 + 4.) / 460.,
+            );
+        }
+    }
     shapes(
         |_, _, _| {},
         |i, [x, y, w, h], _| {
@@ -188,6 +219,23 @@ pub fn hit((x, y, u, v): (i32, i32, i32, i32), zoom: i32, pan: Pan) -> Vec<usize
                 }
             },
         );
+    }
+    // A marquee covering every drawn key also covers matrix addresses
+    // underneath wide keys. A partial marquee remains a precise key selection.
+    for (base, cols) in [(216, 16), (3, 22)] {
+        let range = base..base + 6 * cols;
+        let mut complete = true;
+        shapes(
+            |_, _, _| {},
+            |id, _, _| {
+                if range.contains(&id) && !ids.contains(&id) {
+                    complete = false;
+                }
+            },
+        );
+        if complete {
+            ids.extend(range);
+        }
     }
     ids.sort_unstable();
     ids.dedup();
@@ -260,7 +308,10 @@ mod tests {
     fn marquee_and_zoom() {
         assert_eq!(hit((432, 368, 432, 368), 100, (0, 0)), vec![3 + 5 * 22 + 6]);
         let all = hit((799, 595, 180, 136), 100, (0, 0));
-        assert!(all.iter().all(|i| *i < 312));
+        assert_eq!(all, (0..312).collect::<Vec<_>>());
+        let points = positions();
+        assert!(points[216..].iter().all(|&(x, _)| x < 0.31));
+        assert!(points[3..135].iter().all(|&(x, _)| x > 0.34 && x < 0.69));
         for i in [0, 1, 2, 3, 201, 215, 216] {
             assert!(all.contains(&i));
         }

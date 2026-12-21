@@ -166,8 +166,20 @@ fn sync(w: HWND) {
         stop(w);
     }
     unsafe {
-        EnableWindow(GetDlgItem(w, 148), (animation && !paused) as i32);
-        EnableWindow(GetDlgItem(w, 127), (!live()) as i32);
+        set(
+            w,
+            127,
+            if live() {
+                "Stop"
+            } else if animation && !paused {
+                "Run effect"
+            } else {
+                "Apply frame"
+            },
+        );
+        set(w, 148, "Still");
+        EnableWindow(GetDlgItem(w, 148), (animation && !paused && !live()) as i32);
+        EnableWindow(GetDlgItem(w, 127), 1);
         EnableWindow(GetDlgItem(w, 143), (count > 0) as i32);
     }
     SYNCING.set(true);
@@ -226,12 +238,12 @@ pub fn tick(w: HWND) {
     unsafe {
         InvalidateRect(
             w,
-            &RECT {
+            &window::physical_rect(RECT {
                 left: 180,
                 top: 136,
                 right: 800,
                 bottom: 596,
-            },
+            }),
             0,
         );
     }
@@ -301,6 +313,18 @@ fn quick(w: HWND) -> Result<(), String> {
     }
     Ok(())
 }
+pub fn wheel(w: HWND, pt: POINT, delta: i32) {
+    if !(180..800).contains(&pt.x) || !(136..596).contains(&pt.y) {
+        return;
+    }
+    thread_local! {static REM:Cell<i32>=const{Cell::new(0)};}
+    let total = REM.get() + delta;
+    REM.set(total % 120);
+    if total.abs() >= 120 {
+        ED.with_borrow_mut(|e| e.zoom_at(e.zoom + 25 * (total / 120), pt.x - 490, pt.y - 366));
+        redraw(w);
+    }
+}
 pub fn pointer(w: HWND, msg: u32, b: isize) {
     let pt = (b as i16 as i32, (b >> 16) as i16 as i32);
     let (x, y) = pt;
@@ -362,8 +386,8 @@ pub fn pointer(w: HWND, msg: u32, b: isize) {
                 }
             }
             Some(Drag::Pan((sx, sy), (px, py))) => {
-                let dx = (e.zoom - 100) * 3;
-                let dy = (e.zoom - 100) * 2;
+                let dx = (e.zoom - 100) * 310 / 100;
+                let dy = (e.zoom - 100) * 230 / 100;
                 e.pan = (
                     (*px + x - *sx).clamp(-dx, dx),
                     (*py + y - *sy).clamp(-dy, dy),
@@ -642,14 +666,15 @@ pub fn command(w: HWND, id: i32) -> Result<(), String> {
                 );
             }
         }
-        148 => {
+        127 if live() || ED.with_borrow(|e| e.animated() && e.paused.is_none()) => {
             if live() {
                 stop(w);
-            } else if ED.with_borrow(|e| e.animated() && e.paused.is_none()) {
+            } else {
+                validate(w)?;
                 begin(w)?;
             }
         }
-        127 => {
+        127 | 148 => {
             stop(w);
             validate(w)?;
             let colors = ED.with_borrow(Editor::frame);
@@ -725,11 +750,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
         _ if studio_button(dc, id, r, item.itemState & 1 != 0) => {}
         _ => return false,
     }
-    if item.itemState & 16 != 0 {
-        unsafe {
-            DrawFocusRect(dc, &r);
-        }
-    }
+    focus_mark(dc, item);
     true
 }
 
@@ -855,20 +876,14 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
         }
         105..=110 => {
             let i = (id - 105) as usize;
-            if pressed {
-                fill(dc, r, TINT);
-            }
-            let c = if e.layer().effect == i { GREEN } else { MUTED };
-            icon(
-                dc,
-                16,
-                6,
-                21,
-                c,
-                [
-                    "\u{e91f}", "\u{e9d9}", "\u{e995}", "\u{e895}", "\u{e7c1}", "\u{e734}",
-                ][i],
-            );
+            let c = if pressed {
+                WHITE
+            } else if e.layer().effect == i {
+                GREEN
+            } else {
+                MUTED
+            };
+            effect_icons::draw(dc, 15, 4, i, c);
             label(dc, 7, 32, 12, c, EFFECTS[i]);
         }
         112..=117 => rounded(
@@ -923,86 +938,169 @@ fn studio_button(dc: HDC, id: u32, r: RECT, pressed: bool) -> bool {
     true
 }
 
-// Only one frame may be in flight. The UI drops intermediate frames while
-// Windows is waiting for HID acknowledgements. Never replay a backlog.
-struct Stream {
-    tx: std::sync::mpsc::SyncSender<Vec<u32>>,
-    worker: std::thread::JoinHandle<Result<(), String>>,
-    next: std::time::Instant,
+// Each device owns one HID handle. A slow device skips intermediate frames
+// without blocking any other device or creating a queue of obsolete frames.
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
+const STARTING: u8 = 0;
+const RUNNING: u8 = 1;
+const UNCONFIRMED: u8 = 2;
+const FAILED: u8 = 3;
+struct Output {
+    device: usize,
+    tx: std::sync::mpsc::SyncSender<Arc<Vec<u32>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    status: Arc<AtomicU8>,
+    last: u8,
+}
+impl Output {
+    fn spawn(
+        device: usize,
+        mut send: impl FnMut(&[u32]) -> Result<&'static str, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<Vec<u32>>>(0);
+        let status = Arc::new(AtomicU8::new(STARTING));
+        let state = status.clone();
+        let (a, b) = RANGES[device];
+        let worker = std::thread::Builder::new()
+            .name(format!("studio-{device}"))
+            .spawn(move || {
+                let mut prior = Vec::new();
+                while let Ok(frame) = rx.recv() {
+                    let colors = &frame[a..b];
+                    if prior == colors {
+                        continue;
+                    }
+                    let next = match send(colors) {
+                        Ok("unconfirmed") => UNCONFIRMED,
+                        Ok(_) => RUNNING,
+                        Err(_) => FAILED,
+                    };
+                    state.store(next, Ordering::Relaxed);
+                    if next == FAILED {
+                        break;
+                    }
+                    prior.clear();
+                    prior.extend_from_slice(colors);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            device,
+            tx,
+            worker: Some(worker),
+            status,
+            last: STARTING,
+        })
+    }
+}
+#[derive(Default)]
+struct Stream(Vec<Output>);
+impl Drop for Stream {
+    fn drop(&mut self) {
+        for mut output in self.0.drain(..) {
+            drop(output.tx);
+            if let Some(worker) = output.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
 }
 thread_local! {static STREAM:RefCell<Option<Stream>>=const{RefCell::new(None)};}
 pub fn live() -> bool {
     STREAM.with_borrow(Option::is_some)
 }
 fn begin(w: HWND) -> Result<(), String> {
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u32>>(0);
-    let worker = std::thread::Builder::new()
-        .name("studio-output".into())
-        .spawn(move || {
-            while let Ok(colors) = rx.recv() {
-                let result = peripheral::apply_pixels(&colors)?;
-                if ["failed", "rejected", "unconfirmed"]
-                    .iter()
-                    .any(|word| result.message.contains(word))
-                    || !result.message.contains("accepted")
-                {
-                    return Err(result.message);
-                }
-            }
-            Ok(())
-        })
-        .map_err(|e| e.to_string())?;
-    STREAM.set(Some(Stream {
-        tx,
-        worker,
-        next: std::time::Instant::now(),
-    }));
-    set(w, 148, "Stop");
+    let mut stream = Stream::default();
+    for (i, online) in ONLINE.get().into_iter().enumerate() {
+        if !online {
+            continue;
+        }
+        stream.0.push(Output::spawn(i, peripheral::live_sender(i))?);
+    }
+    if stream.0.is_empty() {
+        return Err("Connect a supported device first.".into());
+    }
+    STREAM.set(Some(stream));
     set(
         w,
         10,
-        "Live output is on. Stop or leave Advanced to end playback.",
+        "Live lighting started. Leave Advanced or click Stop to end playback.",
     );
     Ok(())
 }
 pub fn stop(w: HWND) {
-    if let Some(stream) = STREAM.take() {
-        drop(stream.tx);
-        let result = stream
-            .worker
-            .join()
-            .unwrap_or_else(|_| Err("Output worker stopped.".into()));
-        set(w, 148, "Live");
+    if let Some(s) = STREAM.take() {
+        drop(s);
+        set(w, 127, "Run effect");
         unsafe {
-            EnableWindow(GetDlgItem(w, 127), 1);
+            EnableWindow(GetDlgItem(w, 148), 1);
         }
-        set(
-            w,
-            10,
-            result
-                .as_ref()
-                .err()
-                .map(String::as_str)
-                .unwrap_or("Live output stopped. Devices retain the last frame."),
-        );
+        set(w, 10, "Live output stopped. Devices retain the last frame.");
     }
 }
 fn send_latest(w: HWND) {
-    let finished = STREAM.with_borrow_mut(|s| {
+    let (done, info) = STREAM.with_borrow_mut(|s| {
         let Some(s) = s else {
-            return false;
+            return (false, None);
         };
-        if s.worker.is_finished() {
-            return true;
+        let frame = Arc::new(ED.with_borrow(Editor::frame));
+        let mut changed = false;
+        let mut any = false;
+        for out in &mut s.0 {
+            let status = if out.worker.as_ref().is_some_and(|t| t.is_finished()) {
+                FAILED
+            } else {
+                out.status.load(Ordering::Relaxed)
+            };
+            changed |= status != out.last;
+            out.last = status;
+            if status != FAILED {
+                any = true;
+                let _ = out.tx.try_send(frame.clone());
+            }
         }
-        if std::time::Instant::now() >= s.next {
-            let _ = s.tx.try_send(ED.with_borrow(Editor::frame));
-            s.next = std::time::Instant::now() + std::time::Duration::from_millis(300);
-        }
-        false
+        let info = changed.then(|| {
+            s.0.iter()
+                .map(|out| {
+                    let state = match out.last {
+                        RUNNING => "playing",
+                        UNCONFIRMED => "unconfirmed",
+                        FAILED => "failed",
+                        _ => "starting",
+                    };
+                    format!("{}  {state}", TARGETS[out.device].name)
+                })
+                .collect::<Vec<_>>()
+                .join("   /   ")
+        });
+        (!any, info)
     });
-    if finished {
+    if done {
         stop(w);
         sync(w);
     }
+    if let Some(info) = info {
+        set(w, 10, &info);
+    }
+}
+#[test]
+fn missing_ack_does_not_stop_wave() {
+    use std::sync::mpsc::channel;
+    let (tx, rx) = channel();
+    let out = Output::spawn(3, move |colors| {
+        tx.send(colors[0]).unwrap();
+        Ok("unconfirmed")
+    })
+    .unwrap();
+    for color in [1, 2] {
+        out.tx.send(Arc::new(vec![color; COUNT])).unwrap();
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+            color
+        );
+    }
+    drop(Stream(vec![out]));
 }

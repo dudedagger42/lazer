@@ -6,12 +6,14 @@ mod cpu;
 mod devices;
 mod display;
 mod editor;
+mod effect_icons;
 mod keep_lit;
 mod peripheral;
 mod power;
 mod profiles;
 mod scenes;
 mod studio;
+mod window;
 use peripheral::{TARGETS, Target};
 
 // The dashboard has a single UI thread. Preserve unsaved edits per target.
@@ -542,6 +544,7 @@ fn paint(w: HWND) {
     unsafe {
         let mut ps = std::mem::zeroed();
         let dc = BeginPaint(w, &mut ps);
+        window::map_parent(dc);
         let light = lighting(w);
         if !studio::advanced() {
             block(dc, 0, 0, 1000, 648, BG);
@@ -570,11 +573,14 @@ fn paint(w: HWND) {
         }
         if studio::home() || studio::advanced() {
             let buffer = CreateCompatibleDC(dc);
-            let bitmap = CreateCompatibleBitmap(dc, 1000, 648);
+            let mut bounds = RECT::default();
+            GetClientRect(w, &mut bounds);
+            let bitmap = CreateCompatibleBitmap(dc, bounds.right, bounds.bottom);
             if buffer.is_null() || bitmap.is_null() {
                 studio::paint(dc);
             } else {
                 let prev = SelectObject(buffer, bitmap);
+                window::map_parent(buffer);
                 block(buffer, 0, 55, 1000, 593, BG);
                 studio::paint(buffer);
                 BitBlt(dc, 0, 55, 1000, 593, buffer, 0, 55, SRCCOPY);
@@ -697,6 +703,21 @@ fn paint(w: HWND) {
         EndPaint(w, &ps);
     }
 }
+thread_local! {static KEY_NAV:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+fn focus_mark(dc: HDC, item: &DRAWITEMSTRUCT) {
+    if KEY_NAV.get() && item.itemState & 16 != 0 {
+        let r = item.rcItem;
+        rounded(
+            dc,
+            (r.left + r.right) / 2 - 8,
+            r.bottom - 4,
+            16,
+            2,
+            1,
+            WHITE,
+        );
+    }
+}
 fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     let dc = item.hDC;
     let r = item.rcItem;
@@ -752,11 +773,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
             );
             label(dc, 46, r.top + 27, 13, color, kind);
         }
-        if item.itemState & 16 != 0 {
-            unsafe {
-                DrawFocusRect(dc, &r);
-            }
-        }
+        focus_mark(dc, item);
         return;
     }
     if studio::draw(item) {
@@ -805,11 +822,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
             10,
             if chosen { BG } else { WHITE },
         );
-        if item.itemState & 16 != 0 {
-            unsafe {
-                DrawFocusRect(dc, &r);
-            }
-        }
+        focus_mark(dc, item);
         return;
     }
     if swatch {
@@ -889,11 +902,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
             SelectObject(dc, old);
         }
     }
-    if item.itemState & 16 != 0 {
-        unsafe {
-            DrawFocusRect(dc, &r);
-        }
-    }
+    focus_mark(dc, item);
 }
 const RESCAN_TIMER: usize = 1;
 
@@ -909,22 +918,52 @@ fn schedule_scan(w: HWND) {
 unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
+            WM_GETMINMAXINFO => {
+                window::min_size(b);
+                return 0;
+            }
+            WM_SIZE if a != SIZE_MINIMIZED as usize => {
+                window::resize(w);
+                return 0;
+            }
+            WM_KEYDOWN if a == 0x7a || (a == 27 && window::fullscreen()) => {
+                if b & (1 << 30) == 0 {
+                    window::toggle(w);
+                }
+                return 0;
+            }
             WM_PAINT => paint(w),
             WM_TIMER if a == display::TIMER => display::tick(w),
+            WM_MOUSEWHEEL if studio::advanced() => {
+                let mut pt = POINT {
+                    x: b as i16 as i32,
+                    y: (b >> 16) as i16 as i32,
+                };
+                if ScreenToClient(w, &mut pt) != 0 {
+                    studio::wheel(w, window::logical(pt), (a >> 16) as i16 as i32);
+                }
+                return 0;
+            }
             WM_TIMER if a == studio::TIMER => studio::tick(w),
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP
             | WM_CAPTURECHANGED
                 if studio::advanced() =>
             {
-                studio::pointer(w, msg, b)
+                studio::pointer(w, msg, window::lparam(b))
             }
-            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP if power::slider(w, msg, b) => return 0,
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP
+                if power::slider(w, msg, window::lparam(b)) =>
+            {
+                return 0;
+            }
             WM_TIMER if a == power::TIMER => {
                 studio::stop(w);
                 power::tick(w)
             }
             WM_POWERBROADCAST if a == PBT_APMPOWERSTATUSCHANGE as usize => {
-                studio::stop(w);
+                if power::needs_controller() {
+                    studio::stop(w);
+                }
                 power::power_changed(w);
                 display::power_changed(w);
                 return 1;
@@ -984,12 +1023,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 if focus || (matches!(id, 4..=6 | 28 | 29) && a >> 16 == EN_CHANGE as usize) {
                     InvalidateRect(
                         w,
-                        &RECT {
+                        &window::physical_rect(RECT {
                             left: 280,
                             top: 150,
                             right: 972,
                             bottom: 447,
-                        },
+                        }),
                         0,
                     );
                     for child in 15..=25 {
@@ -1008,7 +1047,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 }
             }
             WM_DRAWITEM if b != 0 => {
-                draw_control(w, &*(b as *const DRAWITEMSTRUCT));
+                let mut item = *(b as *const DRAWITEMSTRUCT);
+                let saved = SaveDC(item.hDC);
+                window::map(item.hDC);
+                item.rcItem = window::logical_rect(item.rcItem);
+                draw_control(w, &item);
+                RestoreDC(item.hDC, saved);
                 return 1;
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
@@ -1050,7 +1094,7 @@ fn main() {
             ..std::mem::zeroed()
         };
         assert_ne!(RegisterClassW(&wc), 0);
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         let mut r = RECT {
             left: 0,
             top: 0,
@@ -1202,6 +1246,7 @@ fn main() {
                 null(),
             );
             assert!(!child.is_null());
+            window::record(child, id, x, y, width, height);
             SendMessageW(child, WM_SETFONT, font as usize, 1);
             if matches!(id, 1 | 2) {
                 SendMessageW(child, LB_SETITEMHEIGHT, 0, if id == 1 { 54 } else { 36 });
@@ -1221,6 +1266,7 @@ fn main() {
                 );
             }
         }
+        window::resize(w);
         keep_lit::init(w);
         set_mode(w, true);
         tab(w, false);
@@ -1233,11 +1279,26 @@ fn main() {
         ShowWindow(w, SW_SHOW);
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_KEYDOWN) {
+                let keys = msg.message == WM_KEYDOWN;
+                if KEY_NAV.replace(keys) != keys {
+                    RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+                }
+            }
+            if msg.message == WM_KEYDOWN
+                && (msg.wParam == 0x7a || (msg.wParam == 27 && window::fullscreen()))
+            {
+                if msg.lParam & (1 << 30) == 0 {
+                    window::toggle(w);
+                }
+                continue;
+            }
             if IsDialogMessageW(w, &msg) == 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
+        window::cleanup();
         DeleteObject(font);
     }
 }

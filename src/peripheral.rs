@@ -331,6 +331,33 @@ pub fn apply_pixels(colors: &[u32]) -> Result<Applied, String> {
     })
 }
 
+// Open lazily on the output thread. Only send volatile custom frames.
+pub fn live_sender(device: usize) -> impl FnMut(&[u32]) -> Result<&'static str, String> {
+    let pid = TARGETS[device].pid;
+    let mut handle = None;
+    move |colors| {
+        if handle.is_none() {
+            let d = if device == 0 {
+                crate::basilisk::Basilisk::open()?.into_lighting_handle()?
+            } else {
+                let d = open(pid)?;
+                identify(&d, transaction(pid))?;
+                d
+            };
+            handle = Some(d);
+        }
+        let d = handle.as_ref().unwrap();
+        if device == 0 {
+            upload(
+                d,
+                &crate::basilisk::lighting_reports([colors[0], colors[1], colors[2]]),
+            )
+        } else {
+            upload(d, &pixel_frames(pid, |index| colors[index]))
+        }
+    }
+}
+
 fn apply_group(
     write: impl Fn(usize, u16) -> Result<&'static str, String>,
 ) -> Result<Applied, String> {
