@@ -4,6 +4,7 @@ mod basilisk;
 mod devices;
 mod keep_lit;
 mod peripheral;
+mod power;
 mod profiles;
 use peripheral::{TARGETS, Target};
 
@@ -147,6 +148,13 @@ fn reload(w: HWND) -> Result<(), String> {
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
+    if (40..=53).contains(&id) {
+        return power::command(w, id);
+    }
+    if power::visible() && !matches!(id, 13 | 14) {
+        return Ok(());
+    }
+
     match id {
         1 => {
             let i = list(w, 1, LB_GETCURSEL, "");
@@ -372,6 +380,7 @@ fn lighting(w: HWND) -> bool {
     unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) & 1 != 0 }
 }
 fn tab(w: HWND, light: bool) {
+    power::show(w, false);
     unsafe {
         SetWindowLongPtrW(
             w,
@@ -486,7 +495,12 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.4");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.6");
+        if power::visible() {
+            power::paint(dc);
+            EndPaint(w, &ps);
+            return;
+        }
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, target().name);
@@ -647,8 +661,10 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         return;
     }
     let text = field(w, id as i32);
-    let nav = matches!(id, 13 | 14);
-    let chosen = if id == 38 {
+    let nav = matches!(id, 13 | 14 | 40);
+    let chosen = if id >= 40 {
+        power::chosen(id)
+    } else if id == 38 {
         keep_lit::enabled()
     } else if matches!(id, 35 | 36) {
         (id == 35) == solid()
@@ -657,11 +673,11 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else if matches!(id, 32 | 33) {
         (id == 33) == vivid(w)
     } else if nav {
-        (id == 14) == lighting(w)
+        !power::visible() && (id == 14) == lighting(w)
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
     };
-    let primary = matches!(id, 12 | 30) || chosen;
+    let primary = matches!(id, 12 | 30 | 44 | 53) || chosen;
     let swatch = (20..=25).contains(&id);
     let bg = if pressed {
         0x82b082
@@ -719,6 +735,12 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
             WM_PAINT => paint(w),
+            WM_TIMER if a == power::TIMER => power::tick(w),
+            WM_POWERBROADCAST if a == PBT_APMPOWERSTATUSCHANGE as usize => {
+                power::power_changed(w);
+                return 1;
+            }
+            WM_ENDSESSION if a != 0 => power::stop_boost(w),
             WM_TIMER if a == keep_lit::TIMER => keep_lit::tick(w),
             WM_WTSSESSION_CHANGE => keep_lit::session(w, a as u32),
             WM_POWERBROADCAST if a == PBT_POWERSETTINGCHANGE as usize && b != 0 => {
@@ -726,6 +748,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 return 1;
             }
             WM_POWERBROADCAST if a == PBT_APMSUSPEND as usize => {
+                power::stop_boost(w);
                 keep_lit::suspend(w, true);
                 return 1;
             }
@@ -773,7 +796,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=38) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=38|40..=53) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -798,6 +821,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 return GetStockObject(DC_BRUSH) as isize;
             }
             WM_DESTROY => {
+                power::stop_boost(w);
                 keep_lit::close(w);
                 PostQuitMessage(0)
             }
@@ -859,6 +883,20 @@ fn main() {
             wide("Segoe UI").as_ptr(),
         );
         for (id, x, y, width, height, text) in [
+            (40, 556, 0, 156, 54, "POWER"),
+            (41, 838, 84, 126, 38, "Refresh"),
+            (42, 60, 398, 194, 46, "Auto"),
+            (43, 268, 398, 194, 46, "5 min boost"),
+            (44, 310, 486, 152, 42, "Apply fans"),
+            (53, 788, 486, 152, 42, "Apply limit"),
+            (45, 534, 350, 94, 43, "50%"),
+            (46, 638, 350, 94, 43, "55%"),
+            (47, 742, 350, 94, 43, "60%"),
+            (48, 846, 350, 94, 43, "65%"),
+            (49, 534, 403, 94, 43, "70%"),
+            (50, 638, 403, 94, 43, "75%"),
+            (51, 742, 403, 94, 43, "80%"),
+            (52, 846, 403, 94, 43, "Off"),
             (13, 252, 0, 168, 54, "MOUSE DPI"),
             (38, 574, 81, 198, 40, "Keep Blade lit: Off"),
             (34, 786, 81, 186, 40, "All supported"),
@@ -924,7 +962,10 @@ fn main() {
                 0,
                 wide(kind).as_ptr(),
                 wide(text).as_ptr(),
-                WS_CHILD | WS_VISIBLE | flags | if id == 10 { 0 } else { WS_TABSTOP },
+                WS_CHILD
+                    | (if id >= 41 { 0 } else { WS_VISIBLE })
+                    | flags
+                    | if id == 10 { 0 } else { WS_TABSTOP },
                 x,
                 y,
                 width,

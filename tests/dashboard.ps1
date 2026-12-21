@@ -1,5 +1,5 @@
 # Run after building the Windows release. The test isolates all profile data.
-param([string]$Exe = "$PSScriptRoot\..\target\release\lazer.exe", [switch]$BladeIdle)
+param([string]$Exe = "$PSScriptRoot\..\target\release\lazer.exe", [switch]$BladeIdle, [switch]$BladePower)
 $ErrorActionPreference = 'Stop'
 if (-not ('LazerProbe' -as [type])) {
 Add-Type -TypeDefinition @"
@@ -52,7 +52,7 @@ try {
     $models = @(Read-LazerModels)
     if (!$models.Count) { throw 'Empty dashboard' }
     $models
-    if ($BladeIdle) {
+    if ($BladeIdle -and !$BladePower) {
         Send-LazerEvent 0x111 34
         Send-LazerEvent 0x111 38
         function Get-KeepCaption {
@@ -75,6 +75,23 @@ try {
         if ((Get-KeepCaption) -ne "Keep Blade lit: On") { throw "Unlock did not resume timer" }
         Send-LazerEvent 0x111 38
         Send-LazerEvent 0x111 13
+    }
+    if ($BladePower) {
+        # Standalone read-only path: never send a power-control command.
+        $statusControl = [LazerProbe]::GetDlgItem($window,10)
+        if ($statusControl -eq [IntPtr]::Zero) { throw 'Missing status control (ID 10)' }
+        if ([LazerProbe]::GetDlgItem($window,40) -eq [IntPtr]::Zero) { throw 'Missing Power tab (ID 40)' }
+        Send-LazerEvent 0x111 40
+        if ([LazerProbe]::GetDlgItem($window,41) -eq [IntPtr]::Zero) { throw 'Missing Power refresh (ID 41)' }
+        Send-LazerEvent 0x111 41
+        Start-Sleep -Milliseconds 300
+        $status = New-Object Text.StringBuilder 512
+        $null = [LazerProbe]::SendMessage($statusControl,13,[IntPtr]512,$status)
+        $statusText = $status.ToString()
+        if ($statusText -notlike 'Blade 16 readings updated*') { throw "Failed to read Blade power: $statusText" }
+        "Blade Power tab status after refresh: $statusText"
+        Send-LazerEvent 0x111 13
+        return
     }
     $initial = Read-LazerWrites
     Start-Sleep -Seconds 5

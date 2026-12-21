@@ -2,14 +2,28 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.5.4 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
+**0.6 preview** adds a Power tab for the 2023 Blade 16. Lighting and mouse controls remain separate.
+
+## Power
+
+Available on the Blade 16 RZ09-0483 with HID product 029f. Opening Power or clicking Refresh reads the two fan tachometers, firmware control modes, charge ceiling, and Windows battery and AC state. These are snapshots. Selecting a preset makes no hardware change.
+
+- **Cooling** ? Auto returns both fans to firmware control. The optional AC-only boost requests 5000 RPM for five minutes while retaining the current performance profile. It declines to start if either fan already reports at least 5000 RPM, a manual mode is active, or the readings are unstable. Apply fans checks the controller setpoints. Measured speeds can differ from a requested target.
+- **Battery** ? Select 50?80% in 5% steps or Off, then click Apply limit. This changes the controller's charge ceiling and may persist across restarts. Off disables the cap. The app checks the setting for up to three seconds and skips unchanged settings.
+
+The app attempts to restore Auto on timeout, loss of AC, suspend, or normal exit. If the app is killed or the controller stops responding, automatic restoration is not guaranteed. Reopen Power and check both fans. Choose Auto and Apply fans if needed. Avoid running multiple fan controllers at the same time.
+
+Experimental status: live readings tested on RZ09-0483. Changes to hardware power settings have only been exercised with a simulated controller. Run `cargo test live_snapshot -- --ignored --nocapture` for a read-only check. See [first test](FIRST_TEST.md).
+
+## Device dashboard
+Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
 
 | Device | USB product ID | Groups 1 / 2 / 3 | Status |
 |---|---|---|---|
 | Basilisk V3 Pro HyperSpeed | 00ab | Wheel / logo / underglow | DPI and lighting tested on a physical mouse |
 | Huntsman Elite | 0226 | Keys / edge / wrist rest | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
 | Firefly | 0c00 | Three consecutive five-LED sections | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
-| Blade | 029f | Left / center / right keyboard columns | Solid red confirmed, idle fade workaround under test |
+| Blade | 029f | Left / center / right keyboard columns | Solid color and idle fade workaround confirmed |
 
 **All supported** and **Blade** start in **One color** mode. One color sends the same RGB values to every zone. Choose **Zones** for three independent colors. Older multi-color profiles reopen in Zones. Saving in One color replaces the profile's other two colors, so use a new name to keep both versions.
 
@@ -80,3 +94,12 @@ Run `cargo test live_probe -- --ignored --nocapture` with the Huntsman, Firefly 
 - [Blade 16 standard keyboard frame documentation](https://github.com/TimandXiyu/razerblade-cli/blob/main/README.md) describes a different model year. Treat support on the 2023 model as experimental.
 
 - [Blade 16 2023 idle fade and brightness-read workaround](https://github.com/sqmagellan/razer-ctl)
+
+
+## Power references
+
+- [Model-specific fan and battery notes for the 2023 Blade 16](https://github.com/sqmagellan/razer-ctl)
+- [Public HID command table for a related Blade 16](https://github.com/TimandXiyu/razerblade-cli/blob/main/README.md)
+- [Razer Blade battery guidance](https://mysupport.razer.com/app/answers/detail/a_id/4565)
+
+The controller on the test 0483 returned 0xBC for charge-limit read 07/92 (enabled, 60%) and 0x02 for 07/8F. Lazer reads the cap from 07/92. No code from other utilities is bundled.

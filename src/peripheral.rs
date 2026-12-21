@@ -462,3 +462,6 @@ fn blade_state() {
         );
     }
 }
+
+#[path = "blade.rs"]
+pub mod blade;

@@ -35,6 +35,13 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Apply three experimental static lighting colors to the selected device. The preview groups Huntsman lighting into keys, edge, and wrist rest, Firefly lighting into three strip sections, and Blade lighting into left, center, and right keyboard groups.
 - Use **All supported** to send three shared colors to connected supported devices. Verify the effect visually and record results separately for each device.
 
+## 0.6 experimental preview - Blade 16 power controls
+
+- Add an experimental power preview for the Blade 16 (2023), model `RZ09-0483` (`1532:029f`).
+- Provide fan **Auto** and timed cooling at 5000 RPM for five minutes. Timed cooling is available on AC power only.
+- Provide a charge cap of Off or 50–80% in 5% steps.
+- Keep fan and charge controls on separate cards with explicit **Apply** actions. Read and inspect displayed settings first; apply only when deliberately testing a change.
+
 ## 1.0 · Windows release
 
 - Package the app and document supported Windows versions and device capabilities.
