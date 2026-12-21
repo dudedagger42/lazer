@@ -142,27 +142,140 @@ fn lighting_reply(sent: &Packet, reply: &Packet) -> Option<Result<(), String>> {
 // Some firmware never acknowledges frame uploads. Still send the activation
 // after a missing reply, but distinguish missing replies from success.
 pub(crate) fn upload(d: &HidDevice, packets: &[Packet]) -> Result<&'static str, String> {
+    transfer(d, packets, false)
+}
+
+trait LightingIo {
+    fn send(&self, packet: &Packet) -> Result<(), String>;
+    fn reply(&self, wait_ms: u64) -> Option<Packet>;
+}
+impl LightingIo for HidDevice {
+    fn send(&self, packet: &Packet) -> Result<(), String> {
+        self.send_feature_report(packet).map_err(|e| e.to_string())
+    }
+    fn reply(&self, wait_ms: u64) -> Option<Packet> {
+        sleep(Duration::from_millis(wait_ms));
+        let mut response = [0; 91];
+        (self.get_feature_report(&mut response).ok()? == 91).then_some(response)
+    }
+}
+
+// Only live custom frames use the fast path. Read every row once to catch
+// rejection, but don't stall the whole frame on a missing row echo. A busy
+// reply still requires backoff, as does the final activation/commit.
+fn transfer(
+    io: &impl LightingIo,
+    packets: &[Packet],
+    streaming: bool,
+) -> Result<&'static str, String> {
     let mut confirmed = true;
     for (i, p) in packets.iter().enumerate() {
-        d.send_feature_report(p).map_err(|e| e.to_string())?;
+        io.send(p)?;
+        let commit = i + 1 == packets.len();
         let mut matched = false;
-        for _ in 0..3 {
-            sleep(Duration::from_millis(if p[2] == 0x1f { 15 } else { 8 }));
-            let mut r = [0; 91];
-            let Ok(91) = d.get_feature_report(&mut r) else {
-                break;
+        for attempt in 0..3 {
+            let delay = if streaming {
+                if commit {
+                    [3, 5, 10][attempt]
+                } else {
+                    [1, 2, 4][attempt]
+                }
+            } else if p[2] == 0x1f {
+                15
+            } else {
+                8
             };
+            let Some(r) = io.reply(delay) else { break };
             if let Some(result) = lighting_reply(p, &r) {
-                #[cfg(test)]
-                println!("step {i} {:02x}/{:02x} status {}", p[7], p[8], r[1]);
                 result.map_err(|e| format!("{e} at step {}", i + 1))?;
                 matched = true;
+                break;
+            }
+            if streaming && !commit && !(r[1] == 1 && r[2] == p[2] && r[7..9] == p[7..9]) {
                 break;
             }
         }
         confirmed &= matched;
     }
     Ok(if confirmed { "accepted" } else { "unconfirmed" })
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+    use std::cell::Cell;
+    struct Sim {
+        packet: Cell<Packet>,
+        elapsed: Cell<u64>,
+        sends: Cell<usize>,
+        row_status: u8,
+        commit_status: u8,
+    }
+    impl Sim {
+        fn new(row_status: u8, commit_status: u8) -> Self {
+            Self {
+                packet: Cell::new([0; 91]),
+                elapsed: Cell::new(0),
+                sends: Cell::new(0),
+                row_status,
+                commit_status,
+            }
+        }
+    }
+    impl LightingIo for Sim {
+        fn send(&self, p: &Packet) -> Result<(), String> {
+            self.sends.set(self.sends.get() + 1);
+            self.packet.set(*p);
+            Ok(())
+        }
+        fn reply(&self, wait_ms: u64) -> Option<Packet> {
+            self.elapsed.set(self.elapsed.get() + wait_ms);
+            let mut r = self.packet.get();
+            r[1] = if matches!(r[7..9], [3, 10] | [15, 2]) {
+                self.commit_status
+            } else {
+                self.row_status
+            };
+            r[89] = crc(&r);
+            Some(r)
+        }
+    }
+    #[test]
+    fn live_delay_budget() {
+        for (pid, normal, live) in [
+            (0x029f, 105, 9),
+            (0x0226, 80, 12),
+            (0x0c00, 16, 4),
+            (0x00ab, 30, 4),
+        ] {
+            let packets = if pid == 0x00ab {
+                crate::basilisk::lighting_reports([1, 2, 3]).to_vec()
+            } else {
+                frames(pid, [1, 2, 3])
+            };
+            for (streaming, expected) in [(false, normal), (true, live)] {
+                let io = Sim::new(2, 2);
+                assert_eq!(transfer(&io, &packets, streaming), Ok("accepted"));
+                assert_eq!(io.elapsed.get(), expected);
+                assert_eq!(io.sends.get(), packets.len());
+            }
+        }
+    }
+    #[test]
+    fn live_reports_missing_and_rejected_frames() {
+        let packets = frames(0x029f, [1, 2, 3]);
+        for (row, commit, elapsed) in [(0, 2, 9), (2, 0, 24), (1, 2, 45)] {
+            let io = Sim::new(row, commit);
+            assert_eq!(transfer(&io, &packets, true), Ok("unconfirmed"));
+            assert_eq!(io.elapsed.get(), elapsed);
+            assert_eq!(io.sends.get(), 7);
+        }
+        for (row, commit, sends) in [(3, 2, 1), (2, 3, 7)] {
+            let io = Sim::new(row, commit);
+            assert!(transfer(&io, &packets, true).is_err());
+            assert_eq!(io.sends.get(), sends);
+        }
+    }
 }
 fn reports(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
     if is_static(pid, colors) {
@@ -348,12 +461,13 @@ pub fn live_sender(device: usize) -> impl FnMut(&[u32]) -> Result<&'static str, 
         }
         let d = handle.as_ref().unwrap();
         if device == 0 {
-            upload(
+            transfer(
                 d,
                 &crate::basilisk::lighting_reports([colors[0], colors[1], colors[2]]),
+                true,
             )
         } else {
-            upload(d, &pixel_frames(pid, |index| colors[index]))
+            transfer(d, &pixel_frames(pid, |index| colors[index]), true)
         }
     }
 }

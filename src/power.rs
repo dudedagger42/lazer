@@ -616,7 +616,7 @@ pub fn slider(w: HWND, msg: u32, b: isize) -> bool {
     true
 }
 pub fn paint(dc: HDC) {
-    block(dc, 0, 55, 1000, 593, BG);
+    block(dc, 0, 55, 1000, 543, BG);
     label(dc, 36, 82, 24, WHITE, "Blade 16");
     label(dc, 623, 92, 14, MUTED, &blade::supply().1);
     STATE.with_borrow(|s| match s.page {
@@ -624,8 +624,7 @@ pub fn paint(dc: HDC) {
         56 => display::paint(dc),
         _ => performance(dc, s),
     });
-    block(dc, 0, 598, 1000, 1, INPUT);
-    icon(dc, 18, 617, 16, MUTED, "\u{e946}");
+
 }
 fn performance(dc: HDC, s: &State) {
     card(dc, 36, 150, 536, 425);

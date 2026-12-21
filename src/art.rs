@@ -112,67 +112,124 @@ fn pixel(x: f32, y: f32, bounds: [f32; 3], zones: [u32; 3]) -> Option<u32> {
     Some(color)
 }
 
-// Render from the same shape for the live DIB and the transparent PNG export.
-fn raster(scale: usize, zones: [u32; 3]) -> Vec<u8> {
-    let mut out = vec![0; 170 * 222 * scale * scale * 4];
-    for (row, line) in out.chunks_exact_mut(170 * scale * 4).enumerate() {
-        let y = row as f32 / scale as f32;
-        let Some(pair) = SHAPE.windows(2).find(|p| p[0][0] <= y && y < p[1][0]) else {
-            continue;
-        };
-        let f = (y - pair[0][0]) / (pair[1][0] - pair[0][0]);
-        let bounds = std::array::from_fn(|i| pair[0][i + 1] * (1. - f) + pair[1][i + 1] * f);
-        for (col, p) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            if let Some(c) = pixel(col as f32 / scale as f32, y, bounds, zones) {
-                *p = (c | 0xff000000).to_le_bytes();
-            }
+// Resolve both edges through the active DC, including fractional DPI and
+// viewport scaling. The source DIB then has exactly one sample per screen pixel.
+#[derive(Clone, Copy)]
+pub(crate) struct RasterArea {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    pub width: usize,
+    pub height: usize,
+}
+impl RasterArea {
+    pub fn new(dc: HDC, x: i32, y: i32, w: i32, h: i32) -> Self {
+        use windows_sys::Win32::Foundation::POINT;
+        let mut edges = [POINT { x, y }, POINT { x: x + w, y: y + h }];
+        unsafe {
+            LPtoDP(dc, edges.as_mut_ptr(), 2);
+        }
+        Self {
+            x,
+            y,
+            w,
+            h,
+            width: edges[1].x.abs_diff(edges[0].x).clamp(1, 2048) as usize,
+            height: edges[1].y.abs_diff(edges[0].y).clamp(1, 2048) as usize,
         }
     }
-    out
+    pub fn show(self, dc: HDC, pixels: &[u32]) {
+        assert_eq!(pixels.len(), self.width * self.height);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = self.width as i32;
+        info.bmiHeader.biHeight = -(self.height as i32);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        unsafe {
+            StretchDIBits(
+                dc,
+                self.x,
+                self.y,
+                self.w,
+                self.h,
+                0,
+                0,
+                self.width as i32,
+                self.height as i32,
+                pixels.as_ptr().cast(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+        }
+    }
+    fn sample(self, n: usize, f: impl Fn(f32, f32) -> u32) -> Vec<u32> {
+        let mut dib = Vec::with_capacity(self.width * self.height);
+        let dx = self.w as f32 / (self.width * n) as f32;
+        let dy = self.h as f32 / (self.height * n) as f32;
+        for row in 0..self.height {
+            for col in 0..self.width {
+                let mut rgb = [0u32; 3];
+                for v in 0..n {
+                    for u in 0..n {
+                        let p = f(
+                            ((col * n + u) as f32 + 0.5) * dx,
+                            ((row * n + v) as f32 + 0.5) * dy,
+                        )
+                        .to_le_bytes();
+                        for k in 0..3 {
+                            rgb[k] += u32::from(p[k]);
+                        }
+                    }
+                }
+                let count = (n * n) as u32;
+                let [r, g, b] = rgb.map(|c| (c + count / 2) / count);
+                dib.push((r << 16) | (g << 8) | b);
+            }
+        }
+        dib
+    }
+}
+
+pub fn logo(dc: HDC, x: i32, y: i32) {
+    let area = RasterArea::new(dc, x, y, 33, 20);
+    let pixels = area.sample(4, |u, v| {
+        let offset = u + v * 0.5 - 10.;
+        if !(0.0..23.0).contains(&offset) || offset % 9. >= 5. {
+            crate::SIDEBAR
+        } else if offset < 9. {
+            0x57923f
+        } else {
+            crate::GREEN
+        }
+    });
+    area.show(dc, &pixels);
 }
 
 pub fn mouse(dc: HDC, x: i32, y: i32, colors: [u32; 3]) {
-    let pixels = raster(2, colors);
-    let mut dib = Vec::with_capacity(170 * 222);
-    for row in pixels.as_chunks::<2720>().0 {
-        for col in 0..170 {
-            let mut rgb = [0u32; 3];
-            for offset in [0, 4, 1360, 1364] {
-                let p = &row[col * 8 + offset..];
-                for k in 0..3 {
-                    rgb[k] += if p[3] == 0 {
-                        crate::PANEL.to_le_bytes()[k] as u32
-                    } else {
-                        p[k] as u32
-                    };
-                }
-            }
-            dib.push(((rgb[0] / 4) << 16) | ((rgb[1] / 4) << 8) | (rgb[2] / 4));
+    type Key = (usize, usize, [u32; 3]);
+    thread_local! {static CACHE:std::cell::RefCell<Option<(Key,Vec<u32>)>>=const{std::cell::RefCell::new(None)};}
+    let area = RasterArea::new(dc, x, y, 170, 222);
+    let key = (area.width, area.height, colors);
+    CACHE.with_borrow_mut(|cache| {
+        if cache.as_ref().is_none_or(|(old, _)| *old != key) {
+            let pixels = area.sample(2, |x, y| {
+                let Some(pair) = SHAPE.windows(2).find(|p| p[0][0] <= y && y < p[1][0]) else {
+                    return crate::PANEL;
+                };
+                let f = (y - pair[0][0]) / (pair[1][0] - pair[0][0]);
+                let bounds =
+                    std::array::from_fn(|i| pair[0][i + 1] * (1. - f) + pair[1][i + 1] * f);
+                pixel(x, y, bounds, colors).unwrap_or(crate::PANEL)
+            });
+            *cache = Some((key, pixels));
         }
-    }
-    unsafe {
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        info.bmiHeader.biWidth = 170;
-        info.bmiHeader.biHeight = -222;
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        StretchDIBits(
-            dc,
-            x,
-            y,
-            170,
-            222,
-            0,
-            0,
-            170,
-            222,
-            dib.as_ptr().cast(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-    }
+        if let Some((_, pixels)) = cache {
+            area.show(dc, pixels);
+        }
+    });
 }
 
 /// Draw a compact top-down illustration for selected Razer peripherals.

@@ -1,11 +1,7 @@
 //! Effect symbols in 24 px local coordinates. Cache antialiased coverage,
 //! so changing the active layer only requires tinting the existing masks.
-use std::sync::OnceLock;
-use windows_sys::Win32::Graphics::Gdi::*;
-
-const SIDE: usize = 24;
-type Mask = [u8; SIDE * SIDE];
-static MASKS: [OnceLock<Mask>; 6] = [const { OnceLock::new() }; 6];
+use crate::art::RasterArea;
+use windows_sys::Win32::Graphics::Gdi::HDC;
 
 fn symbol(effect: usize, x: f32, y: f32) -> bool {
     let radius = (x * x + y * y).sqrt();
@@ -41,65 +37,67 @@ fn symbol(effect: usize, x: f32, y: f32) -> bool {
     }
 }
 
-fn coverage(effect: usize) -> Mask {
-    std::array::from_fn(|index| {
-        let x = (index % SIDE) as f32 - 12.0;
-        let y = (index / SIDE) as f32 - 12.0;
-        let mut total = 0;
-        for v in 0..4 {
-            for u in 0..4 {
-                total += u8::from(symbol(
-                    effect,
-                    x + (u as f32 + 0.5) * 0.25,
-                    y + (v as f32 + 0.5) * 0.25,
-                ));
+fn coverage(effect: usize, width: usize, height: usize) -> Vec<u8> {
+    (0..width * height)
+        .map(|i| {
+            let mut hits = 0;
+            for v in 0..4 {
+                for u in 0..4 {
+                    let x = ((i % width * 4 + u) as f32 + 0.5) * 6. / width as f32 - 12.;
+                    let y = ((i / width * 4 + v) as f32 + 0.5) * 6. / height as f32 - 12.;
+                    hits += u8::from(symbol(effect, x, y));
+                }
             }
-        }
-        total
-    })
+            hits
+        })
+        .collect()
 }
 
+#[derive(Default)]
+struct Mask {
+    width: usize,
+    height: usize,
+    alpha: Vec<u8>,
+}
+thread_local! {static MASKS:std::cell::RefCell<[Mask;6]>=Default::default();}
+
 pub fn draw(dc: HDC, x: i32, y: i32, effect: usize, color: u32) {
-    let Some(mask) = MASKS.get(effect) else {
-        return;
-    };
-    let pixels = mask.get_or_init(|| coverage(effect)).map(|alpha| {
-        let a = u32::from(alpha);
-        let channel = |shift: u32| {
-            (((color >> shift) & 255) * a + ((crate::PANEL >> shift) & 255) * (16 - a) + 8) / 16
+    let area = RasterArea::new(dc, x, y, 24, 24);
+    MASKS.with_borrow_mut(|masks| {
+        let Some(mask) = masks.get_mut(effect) else {
+            return;
         };
-        (channel(0) << 16) | (channel(8) << 8) | channel(16)
+        if (mask.width, mask.height) != (area.width, area.height) {
+            *mask = Mask {
+                width: area.width,
+                height: area.height,
+                alpha: coverage(effect, area.width, area.height),
+            };
+        }
+        let pixels: Vec<_> = mask
+            .alpha
+            .iter()
+            .map(|&alpha| {
+                let a = u32::from(alpha);
+                let channel = |shift: u32| {
+                    (((color >> shift) & 255) * a + ((crate::PANEL >> shift) & 255) * (16 - a) + 8)
+                        / 16
+                };
+                (channel(0) << 16) | (channel(8) << 8) | channel(16)
+            })
+            .collect();
+        area.show(dc, &pixels);
     });
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    info.bmiHeader.biWidth = SIDE as i32;
-    info.bmiHeader.biHeight = -(SIDE as i32);
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    unsafe {
-        StretchDIBits(
-            dc,
-            x,
-            y,
-            SIDE as i32,
-            SIDE as i32,
-            0,
-            0,
-            SIDE as i32,
-            SIDE as i32,
-            pixels.as_ptr().cast(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-    }
 }
 
 #[test]
 fn symbols_are_distinct_and_antialiased() {
-    let masks = std::array::from_fn::<_, 6, _>(coverage);
-    for (i, mask) in masks.iter().enumerate() {
-        assert!(mask.contains(&16) && mask.iter().any(|a| (1..16).contains(a)));
-        assert!(!masks[..i].contains(mask));
+    for (width, height) in [(24, 24), (31, 30), (56, 56)] {
+        let masks = std::array::from_fn::<_, 6, _>(|i| coverage(i, width, height));
+        for (i, mask) in masks.iter().enumerate() {
+            assert_eq!(mask.len(), width * height);
+            assert!(mask.contains(&16) && mask.iter().any(|a| (1..16).contains(a)));
+            assert!(!masks[..i].contains(mask));
+        }
     }
 }
