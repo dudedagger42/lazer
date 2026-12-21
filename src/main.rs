@@ -8,6 +8,8 @@ mod keep_lit;
 mod peripheral;
 mod power;
 mod profiles;
+mod scenes;
+mod studio;
 use peripheral::{TARGETS, Target};
 
 // The dashboard has a single UI thread. Preserve unsaved edits per target.
@@ -123,18 +125,23 @@ fn refresh(w: HWND) -> Result<(), String> {
             SendDlgItemMessageW(w, 1, LB_SETITEMDATA, 0, 5);
         }
     }
+    let mut online = [false; 4];
     for d in models {
         let row = list(w, 1, LB_ADDSTRING, &format!("{}   ({})", d.name, d.id));
         let ix = TARGETS[..4]
             .iter()
             .position(|t| format!("1532:{:04x}", t.pid) == d.id)
             .unwrap_or(5);
+        if ix < 4 {
+            online[ix] = true;
+        }
         if row >= 0 {
             unsafe {
                 SendDlgItemMessageW(w, 1, LB_SETITEMDATA, row as usize, ix as isize);
             }
         }
     }
+    studio::connected(w, online);
     Ok(())
 }
 fn reload(w: HWND) -> Result<(), String> {
@@ -150,6 +157,12 @@ fn reload(w: HWND) -> Result<(), String> {
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
+    if id == 13 || id >= 90 {
+        return studio::command(w, id);
+    }
+    if id == 40 {
+        studio::switch(w, false, false, false);
+    }
     if (40..=89).contains(&id) {
         return power::command(w, id);
     }
@@ -191,11 +204,13 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             );
             return Ok(());
         }
-        13 | 14 => {
-            if id == 13 && CURRENT.get() != 0 {
-                select(w, 0)?;
-            }
-            tab(w, id == 14);
+        14 => {
+            tab(w, true);
+            set(
+                w,
+                10,
+                "Edit a device profile here or choose Advanced to build a scene.",
+            );
             return Ok(());
         }
         15..=19 => {
@@ -415,6 +430,7 @@ fn lighting(w: HWND) -> bool {
 }
 fn tab(w: HWND, light: bool) {
     power::show(w, false);
+    studio::switch(w, false, false, light);
     unsafe {
         SetWindowLongPtrW(
             w,
@@ -545,6 +561,11 @@ fn paint(w: HWND) {
         label(dc, 898, 17, 14, MUTED, "Local only");
         if power::visible() {
             power::paint(dc);
+            EndPaint(w, &ps);
+            return;
+        }
+        if studio::home() || studio::advanced() {
+            studio::paint(dc);
             EndPaint(w, &ps);
             return;
         }
@@ -722,9 +743,16 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         }
         return;
     }
+    if studio::draw(item) {
+        return;
+    }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14 | 40);
-    let chosen = if id >= 40 {
+    let chosen = if id == 90 {
+        !studio::advanced()
+    } else if id == 91 {
+        studio::advanced()
+    } else if id >= 40 {
         power::chosen(id)
     } else if id == 38 {
         keep_lit::enabled()
@@ -735,16 +763,16 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else if matches!(id, 32 | 33) {
         (id == 33) == vivid(w)
     } else if nav {
-        !power::visible() && (id == 14) == lighting(w)
+        !power::visible() && (id == 14) == (!studio::home() && (studio::advanced() || lighting(w)))
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
     };
     let disabled = item.itemState & 4 != 0;
-    let primary = !disabled && matches!(id, 12 | 30 | 44 | 53 | 66);
+    let primary = !disabled && matches!(id, 12 | 30 | 44 | 53 | 66 | 127);
     let swatch = (20..=25).contains(&id);
     let surface = match id {
-        7 | 9 | 13 | 14 | 40 => SIDEBAR,
-        34 | 38 | 41 | 54..=56 => BG,
+        7 | 9 | 13 | 14 | 40 | 90 | 91 => SIDEBAR,
+        34 | 38 | 41 | 54..=56 | 96 | 97 | 128 => BG,
         _ => PANEL,
     };
     fill(dc, r, surface);
@@ -867,6 +895,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
         match msg {
             WM_PAINT => paint(w),
             WM_TIMER if a == display::TIMER => display::tick(w),
+            WM_LBUTTONDOWN if studio::advanced() => studio::click(w, b),
             WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP if power::slider(w, msg, b) => return 0,
             WM_TIMER if a == power::TIMER => power::tick(w),
             WM_POWERBROADCAST if a == PBT_APMPOWERSTATUSCHANGE as usize => {
@@ -906,6 +935,9 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = (a & 65535) as i32;
+                if id == 118 && a >> 16 == EN_CHANGE as usize {
+                    studio::edit(w);
+                }
                 let focus = ZONES.contains(&id) && a >> 16 == EN_SETFOCUS as usize;
                 if focus {
                     SetWindowLongPtrW(
@@ -933,7 +965,8 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=38|40..=89) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=38|40..=89|90..=117|119..=122|124..=128)
+                        && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -1048,13 +1081,14 @@ fn main() {
             (65, 432, 401, 116, 34, "Boost"),
             (66, 394, 510, 154, 40, "Apply mode"),
             (67, 60, 510, 144, 40, "Restore prior"),
-            (42, 620, 355, 148, 40, "Auto"),
-            (43, 780, 355, 160, 40, "5 min boost"),
+            (42, 620, 355, 82, 40, "Auto"),
+            (77, 834, 355, 106, 40, "Max fan"),
+            (43, 710, 355, 116, 40, "5 min boost"),
             (44, 786, 510, 154, 40, "Apply fans"),
             (68, 345, 203, 55, 30, "Charge limit"),
             (45, 90, 306, 115, 40, "Limit"),
             (53, 754, 487, 156, 42, "Apply limit"),
-            (13, 268, 0, 137, 54, "Mouse DPI"),
+            (13, 268, 0, 137, 54, "Devices"),
             (38, 574, 81, 198, 40, "Keep Blade lit: Off"),
             (34, 786, 81, 186, 40, "All supported"),
             (35, 524, 214, 130, 36, "One color"),
@@ -1095,6 +1129,7 @@ fn main() {
         ]
         .into_iter()
         .chain(display::CONTROLS.iter().copied())
+        .chain(studio::controls())
         {
             let (kind, flags) = match id {
                 1 => (
@@ -1109,7 +1144,7 @@ fn main() {
                         | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED)
                             as u32,
                 ),
-                3..=6 | 28 | 29 => ("EDIT", ES_AUTOHSCROLL as u32),
+                3..=6 | 28 | 29 | 118 | 123 => ("EDIT", ES_AUTOHSCROLL as u32),
                 10 => ("STATIC", 0),
                 _ => ("BUTTON", BS_OWNERDRAW as u32),
             };
@@ -1158,6 +1193,7 @@ fn main() {
                 set(w, 10, &e);
             }
         }
+        let _ = studio::command(w, 13);
         ShowWindow(w, SW_SHOW);
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

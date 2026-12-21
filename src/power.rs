@@ -24,7 +24,8 @@ struct State {
     cap: Option<u8>,
     pending: Option<(u8, u8)>,
     selected: Option<u8>,
-    fan: Option<bool>,
+    fan: Option<u32>,
+    owns_max: bool,
     expires: Option<Instant>,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::default();}
@@ -34,13 +35,23 @@ pub fn visible() -> bool {
 pub fn chosen(id: u32) -> bool {
     STATE.with_borrow(|s| match id {
         40 => s.visible,
-        42 | 43 => s.fan == Some(id == 43),
+        42 | 43 | 77 => s.fan.map_or_else(
+            || match id {
+                77 => s.snapshot.as_ref().is_some_and(|v| v.max_fan == Some(true)),
+                43 => s.expires.is_some() && !s.owns_max,
+                _ => s
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|v| v.manual == [false; 2] && v.max_fan == Some(false)),
+            },
+            |choice| choice == id,
+        ),
         54..=56 => s.page == id,
         57 | 58 => s.ac == (id == 57),
         59..=61 => s.mode == Some(id),
         62..=65 => s.mode == Some(61) && s.level == Some(id),
         68 => limit(s) < 100,
-        70..=89 => display::chosen(id),
+        70..=76 => display::chosen(id),
         _ => false,
     })
 }
@@ -130,8 +141,16 @@ fn disarm_if_idle(w: HWND) {
         }
     }
 }
-fn restore(w: HWND) -> Result<(), String> {
-    Controller::connect()?.auto()?;
+fn restore(w: HWND, explicit: bool) -> Result<(), String> {
+    let ec = Controller::connect()?;
+    let owns_max = STATE.with_borrow(|s| s.owns_max);
+    if owns_max || explicit {
+        ec.set_max(false, || {})?;
+    }
+    if !owns_max || explicit {
+        ec.auto()?;
+    }
+    STATE.with_borrow_mut(|s| s.owns_max = false);
     STATE.with_borrow_mut(|s| {
         s.expires = None;
         s.fan = None;
@@ -140,15 +159,16 @@ fn restore(w: HWND) -> Result<(), String> {
     Ok(())
 }
 pub fn stop_boost(w: HWND) {
-    if STATE.with_borrow(|s| s.expires.is_none()) {
+    if STATE.with_borrow(|s| s.expires.is_none() && !s.owns_max) {
         return;
     }
-    match restore(w) {
+    match restore(w, false) {
         Ok(()) => {
             let _ = refresh();
-            set(w, 10, "Cooling boost ended. Firmware Auto verified.");
+            set(w, 10, "Cooling override released.");
         }
         Err(e) => {
+            let _ = arm(w);
             STATE.with_borrow_mut(|s| s.expires = Some(Instant::now() + Duration::from_secs(10)));
             set(
                 w,
@@ -266,7 +286,7 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
             );
         }
         66 | 67 => apply_policy(w, id == 67)?,
-        70..=89 => return display::command(w, id),
+        70..=76 => return display::command(w, id),
         40 | 41 => {
             if STATE.with_borrow(|s| s.page == 56) {
                 return display::command(w, 69);
@@ -284,19 +304,38 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
                 "Blade 16 readings updated. Select a setting and apply to change it.",
             );
         }
-        42 | 43 => {
-            if id == 43 && !blade::supply().0 {
+        42 | 43 | 77 => {
+            if id != 42 && !blade::supply().0 {
                 return Err("Connect AC power for cooling boost.".into());
             }
 
-            STATE.with_borrow_mut(|s| s.fan = Some(id == 43));
+            STATE.with_borrow_mut(|s| s.fan = Some(id as u32));
             set(w, 10, "Fan choice ready. Apply fans changes both fans.");
         }
         44 => {
-            let boost = STATE
+            let choice = STATE
                 .with_borrow(|s| s.fan)
-                .ok_or("Select Auto or 5 min boost first.")?;
-            if boost {
+                .ok_or("Select Auto, timed boost or Max fan first.")?;
+            if choice == 77 {
+                if STATE.with_borrow(|s| s.expires.is_some()) {
+                    return Err("Choose Auto before Max fan.".into());
+                }
+                let ec = Controller::connect()?;
+                arm(w)?;
+                ec.set_max(true, || {
+                    STATE.with_borrow_mut(|s| {
+                        s.owns_max = true;
+                        s.expires = Some(Instant::now() + Duration::from_secs(3));
+                    })
+                })?;
+                STATE.with_borrow_mut(|s| {
+                    s.fan = None;
+                    s.expires = None;
+                });
+            } else if choice == 43 {
+                if STATE.with_borrow(|s| s.owns_max) {
+                    return Err("Choose Auto before timed boost.".into());
+                }
                 let ec = Controller::connect()?;
                 arm(w)?;
                 // If a partial write and its immediate rollback both fail,
@@ -311,7 +350,7 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
                     s.expires = Some(Instant::now() + Duration::from_secs(300));
                 });
             } else {
-                restore(w)?;
+                restore(w, true)?;
             }
             if refresh().is_err() {
                 return Err("Mode changed, but readings unavailable. Refresh to retry.".into());
@@ -319,7 +358,9 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
             set(
                 w,
                 10,
-                if boost {
+                if choice == 77 {
+                    "Max fan verified. Auto returns on unplug, suspend or normal exit."
+                } else if choice == 43 {
                     "Both targets verified at 5000 RPM. Firmware Auto returns in five minutes."
                 } else {
                     "Automatic fan control verified."
@@ -396,9 +437,9 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
 fn belongs(id: i32, page: u32) -> bool {
     match id {
         41 | 54..=56 => true,
-        42..=44 | 57..=67 => page == 54,
+        42..=44 | 77 | 57..=67 => page == 54,
         45 | 53 | 68 => page == 55,
-        70..=89 => page == 56,
+        70..=76 => page == 56,
         _ => false,
     }
 }
@@ -646,7 +687,9 @@ fn performance(dc: HDC, s: &State) {
                 305,
                 14,
                 MUTED,
-                if v.manual[i] {
+                if v.max_fan == Some(true) {
+                    "Max fan"
+                } else if v.manual[i] {
                     "Manual"
                 } else {
                     "Firmware auto"
@@ -660,7 +703,14 @@ fn performance(dc: HDC, s: &State) {
         417,
         15,
         WHITE,
-        "Boost requests 5,000 RPM on AC power.",
+        if s.fan.map_or_else(
+            || s.owns_max || s.snapshot.as_ref().is_some_and(|v| v.max_fan == Some(true)),
+            |id| id == 77,
+        ) {
+            "Max fan uses the firmware maximum."
+        } else {
+            "Boost requests 5,000 RPM on AC power."
+        },
     );
     label(
         dc,
@@ -668,7 +718,14 @@ fn performance(dc: HDC, s: &State) {
         443,
         14,
         MUTED,
-        "Auto returns both fans to firmware control.",
+        if s.fan.map_or_else(
+            || s.owns_max || s.snapshot.as_ref().is_some_and(|v| v.max_fan == Some(true)),
+            |id| id == 77,
+        ) {
+            "Requires AC and Blade Custom mode."
+        } else {
+            "Auto returns both fans to firmware control."
+        },
     );
     if let Some(end) = s.expires {
         let n = end.saturating_duration_since(Instant::now()).as_secs();

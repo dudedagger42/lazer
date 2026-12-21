@@ -152,6 +152,7 @@ pub struct Snapshot {
     pub rpm: [u16; 2],
     pub manual: [bool; 2],
     pub cap: u8,
+    pub max_fan: Option<bool>,
 }
 impl<T: Transport> Controller<T> {
     fn read_fan(&self, zone: u8, cmd: u8) -> Result<[u8; 2]> {
@@ -194,6 +195,7 @@ impl<T: Transport> Controller<T> {
             rpm: [self.rpm(1)?, self.rpm(2)?],
             manual: [self.mode(1)?.manual, self.mode(2)?.manual],
             cap: self.cap()?,
+            max_fan: self.max_flag().ok(),
         })
     }
     pub fn set_cap(&self, cap: u8) -> Result<bool> {
@@ -204,6 +206,48 @@ impl<T: Transport> Controller<T> {
         }
         self.0.exchange(packet(TX, 7, 0x12, &[new]))?;
         Ok(true)
+    }
+    // Power Mode Control is shared with unrelated firmware settings. Never
+    // construct a replacement byte without a fresh, successful read.
+    fn power_control(&self) -> Result<u8> {
+        Ok(self.0.exchange(packet(TX, 7, 0x8f, &[0]))?[9])
+    }
+    fn max_flag(&self) -> Result<bool> {
+        Ok(self.power_control()? & 2 != 0)
+    }
+    pub fn set_max(&self, on: bool, before_write: impl FnOnce()) -> Result<()> {
+        if on {
+            for z in [1, 2] {
+                let m = self.mode(z)?;
+                if m.profile != 4 || m.manual {
+                    return Err(
+                        "Max fan needs Blade firmware Custom mode and automatic fan control."
+                            .into(),
+                    );
+                }
+            }
+        }
+        let old = self.power_control()?;
+        if (old & 2 != 0) == on {
+            return if on {
+                Err("Max fan is already active.".into())
+            } else {
+                Ok(())
+            };
+        }
+        if on && !supply().0 {
+            return Err("Connect AC power for Max fan.".into());
+        }
+        self.write_max(old, on, before_write)
+    }
+    fn write_max(&self, old: u8, on: bool, before_write: impl FnOnce()) -> Result<()> {
+        let value = if on { old | 2 } else { old & !2 };
+        before_write();
+        self.0.exchange(packet(TX, 7, 0x0f, &[value]))?;
+        if self.power_control()? != value {
+            return Err("Max fan change unconfirmed. Check the controller.".into());
+        }
+        Ok(())
     }
     pub fn auto(&self) -> Result<()> {
         let mut failure = None;
@@ -232,6 +276,9 @@ impl<T: Transport> Controller<T> {
     }
     pub fn boost(&self, before_write: impl FnOnce()) -> Result<()> {
         let modes = [self.mode(1)?, self.mode(2)?];
+        if self.max_flag()? {
+            return Err("Choose Auto before timed boost.".into());
+        }
         allow_boost(
             supply().0,
             [self.rpm(1)?, self.rpm(2)?],
@@ -280,6 +327,7 @@ mod tests {
         manual: Cell<[bool; 2]>,
         fail_second: bool,
         cap: Cell<u8>,
+        pmc: Cell<u8>,
         writes: Cell<usize>,
     }
     impl Transport for Fake {
@@ -291,6 +339,8 @@ mod tests {
                 self.writes.set(self.writes.get() + 1);
             }
             match (p[7], p[8]) {
+                (7, 0x8f) => reply[9] = self.pmc.get(),
+                (7, 0x0f) => self.pmc.set(p[9]),
                 (7, 0x92) => reply[9] = self.cap.get(),
                 (7, 0x12) => self.cap.set(p[9]),
                 (13, cmd) => {
@@ -323,6 +373,20 @@ mod tests {
             }
             Ok(reply)
         }
+    }
+    #[test]
+    fn max_fan_updates_only_its_own_bit() {
+        let ec = Controller(Fake::default());
+        ec.0.pmc.set(0xed);
+        ec.write_max(ec.power_control().unwrap(), true, || {})
+            .unwrap();
+        assert_eq!(ec.power_control(), Ok(0xef));
+        ec.0.pmc.set(0xeb);
+        ec.set_max(false, || {}).unwrap();
+        assert_eq!(ec.power_control(), Ok(0xe9));
+        ec.set_max(false, || panic!("No-op must not write"))
+            .unwrap();
+        assert_eq!(ec.0.writes.get(), 2);
     }
     #[test]
     fn no_writes_on_refresh_or_unchanged_cap() {
@@ -374,4 +438,11 @@ mod tests {
         let ec = Controller::connect().unwrap();
         println!("{:?} {:?}", supply(), ec.snapshot().unwrap());
     }
+}
+
+#[test]
+#[ignore = "Read-only Blade Max Fan query"]
+fn max_fan_query() {
+    let ec = Controller::connect().unwrap();
+    eprintln!("Maximum fan speed enabled: {:?}", ec.max_flag().unwrap());
 }

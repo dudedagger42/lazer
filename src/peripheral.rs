@@ -70,7 +70,7 @@ pub const TARGETS: [Target; 5] = [
         name: "Blade",
         key: Some("blade"),
         zones: ["LEFT", "CENTER", "RIGHT"],
-        subtitle: "LAPTOP Keyboard   ·   Experimental lighting",
+        subtitle: "Laptop keyboard   ·   Experimental lighting",
     },
     Target {
         pid: 0,
@@ -282,10 +282,15 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<Applied, String> {
             ),
         });
     }
+    let mut result = apply_scene([colors; 4])?;
+    result.message = format!("{label}   |   {}", result.message);
+    Ok(result)
+}
+pub fn apply_scene(scene: [[u32; 3]; 4]) -> Result<Applied, String> {
     let devices = crate::devices::scan()?;
     let mut summary = Vec::new();
     let mut blade = false;
-    for device in &TARGETS[..4] {
+    for (device, colors) in TARGETS[..4].iter().zip(scene) {
         let status = if !devices
             .iter()
             .any(|d| d.id == format!("1532:{:04x}", device.pid))
@@ -312,7 +317,7 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<Applied, String> {
     }
     Ok(Applied {
         blade,
-        message: format!("{label}   |   {}", summary.join("  /  ")),
+        message: summary.join("  /  "),
     })
 }
 

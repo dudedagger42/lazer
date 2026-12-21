@@ -1,10 +1,12 @@
-# First test: 0.7 preview (Windows)
+# First test: 0.8 preview (Windows)
 
-## 0.7 experimental power preview: Blade 16 (2023)
+Open **Devices** and check the connected cards. In **Lighting > Advanced**, Ctrl-click zones on different devices and pick a color. Save a scene, change the preview, then load it again. Apply scene is optional and changes live lighting.
+
+## 0.8 experimental power preview: Blade 16 (2023)
 
 - Use a Blade 16 (2023), model `RZ09-0483` (`1532:029f`). Treat the fan and charge controls as experimental.
 - Open **Power**, click **Refresh**, and record the status and both cards' displayed state. For a read-only UI check, run `./tests/dashboard.ps1 -BladePower` after building the release executable.
-- Fan card: confirm **Auto** and a timed cooling option of **5 min / 5000 RPM** are shown. Confirm the timed option is available only on AC power. Do not start it unless you intend to run the fan at 5000 RPM for five minutes.
+- Fan card: confirm **Auto** and a timed cooling option of **5 min / 5000 RPM** are shown. Check the Max fan indicator without applying a change. The timed and maximum modes require AC power. Do not start it unless you intend to run the fan at 5000 RPM for five minutes.
 - Switch between **Plugged in** and **On battery** and preview a CPU preset without applying it.
 - Under **Display**, inspect resolution and current rate. Choosing a rate begins a live preview. Leave the battery switch off for a read-only test.
 - Under **Battery**, confirm the cap choices are **Off** and 50–80% in 5% steps. Do not apply a cap unless you intend to change charging behavior.

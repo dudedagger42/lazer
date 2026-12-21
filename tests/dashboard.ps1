@@ -96,6 +96,7 @@ try {
     $initial = Read-LazerWrites
     Start-Sleep -Seconds 5
     if ((Read-LazerWrites) -ne $initial) { throw 'Idle write detected' }
+    Send-LazerEvent 0x111 92
     # Select a preset, step up once, and switch tabs without touching the hardware.
     Send-LazerEvent 0x111 16
     Send-LazerEvent 0x111 27
@@ -155,8 +156,18 @@ try {
     if ($sync.color -ne '#FF3871' -or $sync.wheel -or $sync.logo) { throw 'Single-color sync saved extra zones' }
     if ('all' -notin (Get-Content $file -Raw | ConvertFrom-Json).items.target) { throw 'Missing shared profile' }
     Send-LazerEvent 0x111 13
+    Send-LazerEvent 0x111 92
     $null=[LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)
     if ($value.ToString() -ne '#123456') { throw 'Basilisk draft was lost' }
+    $beforeScene=Read-LazerWrites
+    foreach ($id in 14,91,121,103,113,119,111,116) { Send-LazerEvent 0x111 $id }
+    if ((Read-LazerWrites) -ne $beforeScene) {throw 'Preview wrote to disk'}
+    Send-LazerEvent 0x111 125
+    $sceneWrites=Read-LazerWrites
+    $scene=(Get-Content (Join-Path $root 'Lazer\scenes.json') -Raw | ConvertFrom-Json)[0]
+    if ($scene.colors[1][2] -ne 0xffe500 -or $scene.colors[3][2] -ne 0x7138ff) {throw 'Independent scene colors lost'}
+    Send-LazerEvent 0x111 125
+    if ((Read-LazerWrites) -ne $sceneWrites) {throw 'Unchanged scene triggered a write'}
     Send-LazerEvent 0x10 0
     "Passed. Write bytes during save: $($saved-$initial). Idle, edits, rescans and unchanged saves: 0."
 } finally {

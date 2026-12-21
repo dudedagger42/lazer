@@ -2,7 +2,14 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.7 preview** expands the Power tab for the 2023 Blade 16. Lighting and mouse controls remain separate.
+**0.8 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
+
+## Lighting studio
+
+- **Base** edits an individual device profile or a shared color arrangement through All supported.
+- **Advanced** previews four devices with three independent zones each. Click the render or zone label. Ctrl-click adds or removes a zone. Use a swatch or type a hex color. Fill device and Fill all copy the current color. Spectrum paints a static palette. Undo reverses the last color change.
+- **Save** writes a named scene to `%LOCALAPPDATA%\Lazer\scenes.json`. Load previews it. **Apply scene** sends the preview to connected supported devices and skips offline devices. Scenes use exact RGB colors. Device cards show preview colors, not hardware readback.
+- The editor currently supports static zone groups. Per-key editing, effect layers and animation are future work.
 
 ## Power
 
@@ -11,6 +18,7 @@ Available on the Blade 16 RZ09-0483 with HID product 029f. Opening Power or clic
 - **Performance**  Choose Plugged in or On battery to edit that source in the active Windows plan. Balanced sets maximum processor state to 100% with boost disabled. Silent uses 60% with boost disabled. Custom offers 50%, 75%, 100% or 100% with boost enabled. These are Lazer presets for Windows CPU policy. They do not select proprietary firmware profiles or guarantee fan noise. Apply mode persists the settings. Restore prior reverses the last change for that source during the same session.
 - **Display**  Select a supported rate to start a live 15-second preview on the internal panel. Choose Keep for this Windows session or Revert. The optional battery switch requests 60 Hz on battery while Lazer runs and attempts to restore the previous rate on AC or normal exit. Forced termination can prevent restoration. Use Windows Advanced display settings if needed.
 - **Cooling**  Choose Auto to return both fans to firmware control. The optional AC-only boost requests 5000 RPM for five minutes while retaining the current performance profile. It declines to start if either fan already reports at least 5000 RPM, a manual mode is active, or the readings are unstable. Apply fans checks the controller setpoints. Measured speeds can differ from a requested target.
+- **Max fan** uses the Blade firmware override on AC with firmware Custom mode and automatic fans. The Windows Custom CPU preset is independent. Choose Max fan then Apply fans. Auto with Apply fans clears the override. Lazer attempts to release overrides it enabled on unplug, suspend and normal exit. A pre-existing Max setting remains untouched unless explicitly changed.
 - **Battery**  Turn on the optimizer and use the slider or dropdown to select a limit from 50% to 80% in 5% steps, or turn the optimizer off, then click Apply limit. This changes the controller's charge ceiling and may persist across restarts. Off disables the cap. The app checks the setting for up to three seconds and skips unchanged settings.
 
 The app attempts to restore Auto on timeout, loss of AC, suspend, or normal exit. If the app is killed or the controller stops responding, automatic restoration is not guaranteed. Reopen Power and check both fans. Choose Auto and Apply fans if needed. Avoid running multiple fan controllers at the same time. Controller reads sometimes failed with Synapse services running. If the Blade does not confirm, close competing controllers and refresh.
@@ -18,7 +26,7 @@ The app attempts to restore Auto on timeout, loss of AC, suspend, or normal exit
 Experimental status: live readings tested on RZ09-0483. Changes to hardware power settings have only been exercised with a simulated controller. Run `cargo test live_snapshot -- --ignored --nocapture` for a read-only check. See [first test](FIRST_TEST.md).
 
 ## Device dashboard
-Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
+Select the Basilisk in Devices for sensitivity or use **Mouse DPI** from its Base lighting page. Apply DPI changes both axes immediately and checks the result with a second read.
 
 | Device | USB product ID | Groups 1 / 2 / 3 | Status |
 |---|---|---|---|

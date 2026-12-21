@@ -21,7 +21,7 @@ pub const CONTROLS: &[(i32, i32, i32, i32, i32, &str)] = &[
     (73, 404, 321, 104, 39, "240 Hz"),
     (74, 661, 321, 130, 39, "Keep"),
     (75, 801, 321, 130, 39, "Revert"),
-    (76, 875, 467, 55, 30, "Off"),
+    (76, 875, 467, 55, 30, "Use 60 Hz when on battery"),
 ];
 const RATES: [u32; 4] = [60, 120, 144, 240];
 type Result<T> = std::result::Result<T, String>;
@@ -187,18 +187,23 @@ struct State {
     restore: Option<Reading>,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::default();}
+fn on_battery() -> bool {
+    let mut power = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0 }
+}
 fn render(w: HWND) {
     let (r, trial, battery, restore) =
         STATE.with_borrow(|s| (s.reading, s.trial.is_some(), s.battery, s.restore.is_some()));
+    let locked = restore || (battery && on_battery());
     for &(id, _, _, _, _, caption) in CONTROLS {
         let enabled = match id {
-            70..=73 => !trial && !restore && r.is_some_and(|v| v.rates[(id - 70) as usize]),
+            70..=73 => !trial && !locked && r.is_some_and(|v| v.rates[(id - 70) as usize]),
             74 | 75 => trial,
             _ => !trial && (battery || r.is_some_and(|v| v.rates[0])),
         };
         let text = if id == 76 && battery {
             "On"
-        } else if !enabled && id <= 73 {
+        } else if id <= 73 && !r.is_some_and(|v| v.rates[(id - 70) as usize]) {
             "--"
         } else {
             caption
@@ -304,6 +309,9 @@ fn action(w: HWND, id: i32) -> Result<()> {
             );
         }
         70..=73 if STATE.with_borrow(|s| s.trial.is_none() && s.restore.is_none()) => {
+            if STATE.with_borrow(|s| s.battery) && on_battery() {
+                return Err("Turn off the 60 Hz battery option to preview another rate.".into());
+            }
             let i = (id - 70) as usize;
             let previous = STATE.with_borrow(|s| s.reading);
             let old = refresh()?;
@@ -398,18 +406,22 @@ pub fn paint(dc: HDC) {
                 end.saturating_duration_since(Instant::now()).as_secs() + 1
             )
         } else {
-            "Select an available rate for a 15-second preview.".into()
+            if s.battery && on_battery() {
+                "Battery mode is active. Turn off the switch below to select another rate.".into()
+            } else {
+                "Select an available rate for a 15-second preview.".into()
+            }
         };
         label(dc, 68, 377, 15, MUTED, &text);
         block(dc, 68, 419, 864, 1, INPUT);
-        label(dc, 68, 452, 18, WHITE, "Battery refresh rate");
+        label(dc, 68, 452, 18, WHITE, "Use 60 Hz when on battery");
         label(
             dc,
             68,
             485,
             15,
             MUTED,
-            "Use 60 Hz on battery while Lazer is running. Restore the previous rate on AC power.",
+            "Lazer restores your previous refresh rate when you plug back in.",
         );
     });
 }
