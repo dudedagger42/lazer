@@ -413,7 +413,8 @@ pub fn chosen(id: u32) -> bool {
     })
 }
 pub fn paint(dc: HDC) {
-    card(dc, 36, 159, 928, 409);
+    let ex = crate::window::spread(crate::window::POWER).1;
+    card(dc, 36, 159, 928 + ex, 409);
     label(dc, 68, 185, 19, GREEN, "Laptop display");
     STATE.with_borrow(|s| {
         let current = s
@@ -440,7 +441,7 @@ pub fn paint(dc: HDC) {
             }
         };
         label(dc, 68, 377, 15, MUTED, &text);
-        block(dc, 68, 419, 864, 1, INPUT);
+        block(dc, 68, 419, 864 + ex, 1, INPUT);
         label(dc, 68, 452, 18, WHITE, "Automatic refresh rate");
         label(
             dc,

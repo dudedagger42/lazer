@@ -51,31 +51,97 @@ thread_local! {
 pub fn extra() -> (i32, i32) {
     EXTRA.get()
 }
+/// Draws `f` at logical (x, y) enlarged by `num / den`, so artwork can grow
+/// with its card while text keeps its size.
+pub fn zoomed(dc: HDC, x: i32, y: i32, num: i32, den: i32, f: impl FnOnce()) {
+    unsafe {
+        let saved = SaveDC(dc);
+        offset(dc, x, y);
+        ScaleViewportExtEx(dc, num, den, num, den, null_mut());
+        f();
+        RestoreDC(dc, saved);
+    }
+}
 pub fn offset(dc: HDC, x: i32, y: i32) {
     let l = LAYOUT.get();
     unsafe {
         OffsetViewportOrgEx(dc, l.px(x), l.px(y), null_mut());
     }
 }
+/// Widest extra width the Base lighting page content takes before it stops
+/// growing and centers instead.
+pub const BASE: i32 = 400;
+/// Same for the Blade power pages.
+pub const POWER: i32 = 480;
+/// Same for the device card grid.
+pub const GRID: i32 = 1000;
+
+/// How a page uses a window larger than the 1000 x 648 design: content grows
+/// by up to `cap` extra units (`ex`), is centered horizontally with what is
+/// left (`ox`), and sits a little below the header (`oy`) instead of floating
+/// in the middle.
+pub fn spread(cap: i32) -> (i32, i32, i32) {
+    let (dx, dy) = extra();
+    let ex = dx.min(cap);
+    ((dx - ex) / 2, ex, (dy / 4).min(48))
+}
+/// Extra height the device grid cards share.
+pub fn grid_height() -> i32 {
+    let (_, dy) = extra();
+    (dy - spread(GRID).2).clamp(0, 480)
+}
 fn place(id: i32, mut r: RECT) -> RECT {
     let (dx, dy) = extra();
-    let (x, y) = match id {
-        13 | 14 => (dx / 2, 0),
-        90 | 91 => (dx, 0),
-        10 => {
-            r.right += dx;
-            (0, dy)
+    // (move right, grow wider, move down, grow taller)
+    let (x, w, y, h) = match id {
+        // Header, status bar and the Lighting studio.
+        13 | 14 => (dx / 2, 0, 0, 0),
+        90 | 91 => (dx, 0, 0, 0),
+        10 => (0, dx, dy, 0),
+        105..=110 | 130 | 131 | 141 | 142 => (0, 0, dy, 0),
+        127 | 148 => (dx, 0, dy, 0),
+        111..=120 | 125 | 126 | 132 | 143..=147 => (dx, 0, 0, 0),
+        100..=104 | 121..=124 | 129 | 133..=140 => (0, 0, 0, 0),
+        // Base page sidebar stays on the left edge, full height.
+        1 | 7 => (0, 0, 0, 0),
+        2 => (0, 0, 0, dy),
+        9 => (0, 0, dy, 0),
+        // Device cards fill the window in a 2 x 2 grid.
+        92..=95 => {
+            let (ox, ex, oy) = spread(GRID);
+            let (col, row) = ((id - 92) % 2, (id - 92) / 2);
+            let eh = grid_height();
+            (ox + col * ex / 2, ex / 2, oy + row * eh / 2, eh / 2)
         }
-        105..=110 | 130 | 131 | 141 | 142 => (0, dy),
-        127 | 148 => (dx, dy),
-        111..=120 | 125 | 126 | 132 | 143..=147 => (dx, 0),
-        100..=104 | 121..=124 | 129 | 133..=140 => (0, 0),
-        _ => (dx / 2, dy / 2),
+        96 => {
+            let (ox, ex, oy) = spread(GRID);
+            (ox + ex, 0, oy, 0)
+        }
+        // Blade power pages.
+        41..=45 | 53..=77 => {
+            let (ox, ex, oy) = spread(POWER);
+            match id {
+                41 | 44 | 53 | 74..=76 => (ox + ex, 0, oy, 0),
+                66 | 42 | 43 | 77 => (ox + ex / 2, 0, oy, 0),
+                59..=61 => (ox + (id - 59) * ex / 6, ex / 6, oy, 0),
+                62..=65 => (ox + (id - 62) * ex / 8, ex / 8, oy, 0),
+                _ => (ox, 0, oy, 0),
+            }
+        }
+        // Base page content: the name field widens, the rest keeps to the
+        // right of the widened device picture.
+        _ => {
+            let (ox, ex, oy) = spread(BASE);
+            match id {
+                3 => (ox, ex, oy, 0),
+                _ => (ox + ex, 0, oy, 0),
+            }
+        }
     };
     r.left += x;
-    r.right += x;
+    r.right += x + w;
     r.top += y;
-    r.bottom += y;
+    r.bottom += y + h;
     r
 }
 pub fn record(child: HWND, id: i32, x: i32, y: i32, width: i32, height: i32) {
@@ -104,12 +170,14 @@ pub fn lparam(b: isize) -> isize {
         x: b as i16 as i32,
         y: (b >> 16) as i16 as i32,
     });
+    // Outside the studio only the Blade power pages read the pointer.
     let (dx, dy) = if crate::studio::advanced() {
         (0, 0)
     } else {
-        extra()
+        let (ox, _, oy) = spread(POWER);
+        (ox, oy)
     };
-    ((p.x - dx / 2) as u16 as isize) | (((p.y - dy / 2) as u16 as isize) << 16)
+    ((p.x - dx) as u16 as isize) | (((p.y - dy) as u16 as isize) << 16)
 }
 pub fn physical_rect(r: RECT) -> RECT {
     let l = LAYOUT.get();

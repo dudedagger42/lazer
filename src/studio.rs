@@ -713,6 +713,8 @@ fn picture(dc: HDC, i: usize, x: i32, y: i32, c: [u32; 3]) {
 }
 pub fn paint(dc: HDC) {
     if home() {
+        let (ox, _, oy) = window::spread(window::GRID);
+        window::offset(dc, ox, oy);
         label(dc, 26, 74, 24, WHITE, "Devices");
         let n = ONLINE.get().into_iter().filter(|b| *b).count();
         label(dc, 152, 82, 15, MUTED, &format!("{n} connected"));
@@ -729,6 +731,22 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
             let i = (id - 92) as usize;
             fill(dc, r, BG);
             card(dc, 0, 0, r.right, r.bottom);
+            // Larger cards keep the picture and text together, centered
+            // vertically, with the arrow on the right edge.
+            // The picture grows with the card (in tenths, up to 1.6x). Picture
+            // and text are centered together; the text keeps its size.
+            let k = (r.right * 10 / 468).min(r.bottom * 10 / 224).clamp(10, 16);
+            let art = 175 * k / 10;
+            let px = ((r.right - 60 - art - 300) / 2).max(15);
+            let my = (r.bottom - 224) / 2;
+            icon(dc, r.right - 43, 101 + my, 18, GREEN, "\u{e76c}");
+            let pic = COLORS.get()[i];
+            window::zoomed(dc, px, (r.bottom - 222 * k / 10) / 2, k, 10, || {
+                picture(dc, i, 0, 0, pic)
+            });
+            // Text sits 14 units after the picture (204 at the design size).
+            let tx = px + art + 14 - 204;
+            window::offset(dc, tx, my);
             label(dc, 204, 55, 23, WHITE, TARGETS[i].name);
             label(
                 dc,
@@ -755,8 +773,7 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
                     "Offline"
                 },
             );
-            icon(dc, 425, 101, 18, GREEN, "\u{e76c}");
-            picture(dc, i, 15, 1, COLORS.get()[i]);
+            window::offset(dc, -tx, -my);
         }
         _ if studio_button(dc, id, r, item.itemState & 1 != 0) => {}
         _ => return false,

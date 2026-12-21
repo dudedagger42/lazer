@@ -1,5 +1,5 @@
 use crate::{
-    BG, GREEN, INPUT, MUTED, WHITE, block, card, cpu, display, label,
+    GREEN, INPUT, MUTED, WHITE, card, cpu, display, label,
     peripheral::blade::{self, Controller, Snapshot},
     rounded, set, wide,
 };
@@ -98,7 +98,12 @@ pub fn show(w: HWND, on: bool) {
             }
         }
     }
-    if !on {
+    if on {
+        // The Blade page's Power button sits where the Display tab is.
+        unsafe {
+            ShowWindow(GetDlgItem(w, 40), SW_HIDE);
+        }
+    } else {
         set(w, 10, "Ready. Changes are sent only when applied.");
     }
 }
@@ -587,7 +592,7 @@ fn slider_value(x: i32) -> u8 {
 }
 pub fn slider(w: HWND, msg: u32, b: isize) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
-    let x = b as i16 as i32;
+    let x = b as i16 as i32 - crate::window::spread(crate::window::POWER).1 / 2;
     let y = (b >> 16) as i16 as i32;
     unsafe {
         if msg == WM_LBUTTONDOWN {
@@ -616,7 +621,8 @@ pub fn slider(w: HWND, msg: u32, b: isize) -> bool {
     true
 }
 pub fn paint(dc: HDC) {
-    block(dc, 0, 55, 1000, 543, BG);
+    let (ox, _, oy) = crate::window::spread(crate::window::POWER);
+    crate::window::offset(dc, ox, oy);
     label(dc, 36, 82, 24, WHITE, "Blade 16");
     label(dc, 623, 92, 14, MUTED, &blade::supply().1);
     STATE.with_borrow(|s| match s.page {
@@ -626,8 +632,10 @@ pub fn paint(dc: HDC) {
     });
 }
 fn performance(dc: HDC, s: &State) {
-    card(dc, 36, 150, 536, 425);
-    card(dc, 596, 150, 368, 425);
+    // Each card takes half the extra width.
+    let ex = crate::window::spread(crate::window::POWER).1;
+    card(dc, 36, 150, 536 + ex / 2, 425);
+    card(dc, 596 + ex / 2, 150, 368 + ex - ex / 2, 425);
     label(dc, 60, 169, 19, GREEN, "Performance modes");
     label(dc, 60, 368, 15, WHITE, "CPU");
     let actual = s
@@ -656,9 +664,11 @@ fn performance(dc: HDC, s: &State) {
         MUTED,
         "Updates the Windows power plan for the selected power source.",
     );
+    crate::window::offset(dc, ex / 2, 0);
+    let bar = 144 + ex / 4;
     label(dc, 620, 169, 19, GREEN, "Cooling");
     for i in 0..2 {
-        let x = 620 + i as i32 * 160;
+        let x = 620 + i as i32 * (160 + ex / 4);
         label(
             dc,
             x,
@@ -676,9 +686,9 @@ fn performance(dc: HDC, s: &State) {
             .as_ref()
             .map_or("--".into(), |v| v.rpm[i].to_string());
         label(dc, x, 241, 32, WHITE, &rpm);
-        rounded(dc, x, 291, 144, 5, 2, INPUT);
+        rounded(dc, x, 291, bar, 5, 2, INPUT);
         if let Some(v) = &s.snapshot {
-            let n = (v.rpm[i] as i32 * 144 / 6000).min(144);
+            let n = (v.rpm[i] as i32 * bar / 6000).min(bar);
             if n > 0 {
                 rounded(dc, x, 291, n, 5, 2, GREEN);
             }
@@ -741,7 +751,8 @@ fn performance(dc: HDC, s: &State) {
     }
 }
 fn battery(dc: HDC, s: &State) {
-    card(dc, 36, 150, 928, 425);
+    let ex = crate::window::spread(crate::window::POWER).1;
+    card(dc, 36, 150, 928 + ex, 425);
     label(dc, 90, 204, 20, GREEN, "Battery health optimizer");
     label(
         dc,
@@ -754,6 +765,8 @@ fn battery(dc: HDC, s: &State) {
     let cap = limit(s);
     let on = cap < 100;
     let c = if on { GREEN } else { MUTED };
+    // The slider keeps its size and centers in the wider card.
+    crate::window::offset(dc, ex / 2, 0);
     rounded(dc, 90, 382, 820, 8, 4, INPUT);
     rounded(dc, 500, 382, 246, 8, 4, 0x746e66);
     if on {
@@ -764,6 +777,7 @@ fn battery(dc: HDC, s: &State) {
     for (x, t) in [(90, "0"), (491, "50"), (737, "80"), (884, "100%")] {
         label(dc, x, 410, 15, MUTED, t);
     }
+    crate::window::offset(dc, -(ex / 2), 0);
     let active = s.cap.map_or("Unavailable".into(), |cap| {
         if cap == 100 {
             "Off".into()

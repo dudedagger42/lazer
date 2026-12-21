@@ -562,9 +562,6 @@ fn paint(w: HWND) {
         block(dc, 0, 598 + dy, width, 50, BG);
         block(dc, 0, 598 + dy, width, 1, LINE);
         icon(dc, 18, 617 + dy, 16, MUTED, "\u{e946}");
-        if !studio::advanced() {
-            window::offset(dc, dx / 2, dy / 2);
-        }
         if power::visible() {
             power::paint(dc);
             EndPaint(w, &ps);
@@ -595,15 +592,21 @@ fn paint(w: HWND) {
             EndPaint(w, &ps);
             return;
         }
-        block(dc, 0, 55, 251, 543, SIDEBAR);
-        block(dc, 251, 55, 1, 543, LINE);
+        // Sidebar on the left edge, full height.
+        block(dc, 0, 55, 251, 543 + dy, SIDEBAR);
+        block(dc, 251, 55, 1, 543 + dy, LINE);
         label(dc, 22, 78, 18, WHITE, "Devices");
         label(dc, 22, 361, 18, WHITE, "Profiles");
+        // Content: the device picture gets the extra width, the controls
+        // keep to the right edge of the card.
+        let (ox, ex, oy) = window::spread(window::BASE);
+        window::offset(dc, ox, oy);
         label(dc, 282, 75, 25, WHITE, target().name);
         label(dc, 282, 111, 14, MUTED, target().subtitle);
-        card(dc, 280, 150, 692, 297);
-        block(dc, 493, 174, 1, 248, INPUT);
+        card(dc, 280, 150, 692 + ex, 297);
+        block(dc, 493 + ex, 174, 1, 248, INPUT);
         let colors = zone_colors(w).unwrap_or([0; 3]);
+        window::offset(dc, ex / 2, 0);
         match target().pid {
             0x00ab => art::mouse(dc, 302, 182, colors),
             0 => {
@@ -617,6 +620,7 @@ fn paint(w: HWND) {
             }
             pid => art::peripheral(dc, 302, 182, pid, colors),
         }
+        window::offset(dc, ex - ex / 2, 0);
         if light {
             label(dc, 524, 166, 19, WHITE, "Static lighting");
             for (i, title) in target().zones.iter().enumerate() {
@@ -691,8 +695,9 @@ fn paint(w: HWND) {
         } else {
             rounded(dc, 574, 250, 108, 36, 8, INPUT);
         }
-        card(dc, 280, 465, 692, 108);
-        rounded(dc, 306, 502, 435, 36, 8, INPUT);
+        window::offset(dc, -ex, 0);
+        card(dc, 280, 465, 692 + ex, 108);
+        rounded(dc, 306, 502, 435 + ex, 36, 8, INPUT);
         label(dc, 306, 480, 14, WHITE, "Profile name");
         label(
             dc,
@@ -1038,13 +1043,14 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     );
                 }
                 if focus || (matches!(id, 4..=6 | 28 | 29) && a >> 16 == EN_CHANGE as usize) {
+                    let (ox, ex, oy) = window::spread(window::BASE);
                     InvalidateRect(
                         w,
                         &window::physical_rect(RECT {
-                            left: 280 + window::extra().0 / 2,
-                            top: 150 + window::extra().1 / 2,
-                            right: 972 + window::extra().0 / 2,
-                            bottom: 447 + window::extra().1 / 2,
+                            left: 280 + ox,
+                            top: 150 + oy,
+                            right: 972 + ox + ex,
+                            bottom: 447 + oy,
                         }),
                         0,
                     );
