@@ -8,19 +8,19 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Create, edit, and delete local profiles with DPI, brightness, and color. Retain saved profiles across app restarts.
 - Check the Windows UI with a supported peripheral, with multiple devices connected, and with no Razer peripherals connected.
 
-## 0.2 preview - DPI controls for Basilisk V3 Pro
+## 0.2 preview · DPI controls for Basilisk V3 Pro
 
 - Support **Read DPI** and **Apply DPI** on the Dashboard for the Basilisk V3 Pro wireless dongle (`1532:00ab`) only.
-- Show the current X and Y DPI values in the status area. Apply the editor's DPI value to both axes after confirmation and verify the volatile change by reading it back. Accept 100 to 30,000 DPI in increments of 50.
+- Show current X and Y DPI values in status text. Apply the editor value to both axes after confirmation and verify each change by reading it back. Accept 100 to 30,000 DPI in increments of 50. Changes are volatile.
 - Refresh device inventory automatically when Windows reports a device change.
-- Keep brightness and color as local profile fields. RGB control remains outside the preview scope.
-- Run the [Windows hardware checklist](FIRST_TEST.md) before expanding device support.
+- Keep lighting controls local only; do not control device RGB.
+- DPI read and apply were tested by the user in this release.
 
-## 0.3 · Applying profiles on supported devices
+## 0.3 preview · Presets and tabs
 
-- Identify publicly documented device controls and record which models support each setting.
-- Add explicit profile application for verified controls. Surface unsupported settings and failed writes in the UI.
-- Validate writes on physical devices, including disconnects during application and settings verification wherever readback is available.
+- Add DPI presets and Performance and Lighting tabs.
+- Keep lighting local only.
+- Apply DPI directly from the Dashboard for the supported dongle and verify each write with a second read.
 
 ## 1.0 · Windows release
 

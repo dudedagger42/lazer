@@ -55,11 +55,21 @@ try {
     $initial = Read-LazerWrites
     Start-Sleep -Seconds 5
     if ((Read-LazerWrites) -ne $initial) { throw 'Idle write detected' }
+    # Select a preset, step up once, and switch tabs without touching the hardware.
+    Send-LazerEvent 0x111 16
+    Send-LazerEvent 0x111 27
+    $dpi = [LazerProbe]::GetDlgItem($window,4)
+    $entry = New-Object Text.StringBuilder 128
+    $null = [LazerProbe]::SendMessage($dpi,13,[IntPtr]128,$entry)
+    if ($entry.ToString() -ne '850') { throw 'Preset or step failed' }
+    Send-LazerEvent 0x111 14
+    Send-LazerEvent 0x111 20
     $edit = [LazerProbe]::GetDlgItem($window,6)
     $null = [LazerProbe]::SetText($edit,12,[IntPtr]::Zero,'#123456')
     $value = New-Object Text.StringBuilder 128
     $null = [LazerProbe]::SendMessage($edit,13,[IntPtr]128,$value)
     if ($value.ToString() -ne '#123456') { throw "Edit failed: $value" }
+    Send-LazerEvent 0x111 13
     # Clear the model list to prove each notification triggers a refresh.
     foreach ($event in @(@(0x219,7),@(0x218,18))) {
         $null = [LazerProbe]::SendMessage($list,0x184,[IntPtr]::Zero,[IntPtr]::Zero)

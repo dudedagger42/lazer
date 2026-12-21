@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod art;
 mod basilisk;
 mod devices;
 mod profiles;
@@ -11,9 +12,9 @@ use windows_sys::Win32::{
     UI::{Controls::DRAWITEMSTRUCT, WindowsAndMessaging::*},
 };
 
-const GREEN: u32 = 0x62ed66;
-const PANEL: u32 = 0x21201e;
-const INPUT: u32 = 0x32302e;
+const GREEN: u32 = 0x44e744;
+const PANEL: u32 = 0x242424;
+const INPUT: u32 = 0x363636;
 const WHITE: u32 = 0xf7f6f4;
 const MUTED: u32 = 0xb6b3ac;
 fn wide(s: &str) -> Vec<u16> {
@@ -62,6 +63,35 @@ fn reload(w: HWND) -> Result<(), String> {
     Ok(())
 }
 fn command(w: HWND, id: i32) -> Result<(), String> {
+    match id {
+        13 | 14 => {
+            tab(w, id == 14);
+            return Ok(());
+        }
+        15..=19 => {
+            set(w, 4, PRESETS[(id - 15) as usize]);
+            return Ok(());
+        }
+        20..=25 => {
+            set(w, 6, SWATCHES[(id - 20) as usize]);
+            return Ok(());
+        }
+        26 | 27 => {
+            let dpi = field(w, 4)
+                .parse::<u16>()
+                .map_err(|_| "Enter a valid DPI first.")?;
+            let delta = if id == 26 { -50 } else { 50 };
+            set(
+                w,
+                4,
+                &dpi.saturating_add_signed(delta)
+                    .clamp(100, 30000)
+                    .to_string(),
+            );
+            return Ok(());
+        }
+        _ => {}
+    }
     if id == 7 {
         return refresh(w);
     }
@@ -84,22 +114,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             set(w, 10, "Basilisk already uses this DPI. No change sent.");
             return Ok(());
         }
-        let prompt = format!(
-            "Basilisk V3 Pro (HyperSpeed)\nCurrent DPI: X {x}, Y {y}\n\nTemporarily set both axes to {dpi} DPI?\nThis changes pointer sensitivity immediately."
-        );
-        if unsafe {
-            MessageBoxW(
-                w,
-                wide(&prompt).as_ptr(),
-                wide("Apply DPI").as_ptr(),
-                MB_YESNO | MB_DEFBUTTON2,
-            )
-        } == IDYES
-        {
-            set(w, 10, &mouse.apply(dpi)?);
-        } else {
-            set(w, 10, "DPI change canceled.");
-        }
+        set(w, 10, &mouse.apply(dpi)?);
         return Ok(());
     }
     let mut db = Profiles::load()?;
@@ -190,59 +205,208 @@ fn label(dc: HDC, x: i32, y: i32, size: i32, color: u32, s: &str) {
         DeleteObject(font);
     }
 }
+const PRESETS: [&str; 5] = ["400", "800", "1600", "3200", "6400"];
+const SWATCHES: [&str; 6] = [
+    "#44E744", "#00E5FF", "#367BFF", "#B564FF", "#FF3871", "#FFB32E",
+];
+const SIDEBAR: u32 = 0x1c1c1c;
+const BG: u32 = 0x141414;
+fn lighting(w: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) != 0 }
+}
+fn tab(w: HWND, light: bool) {
+    unsafe {
+        SetWindowLongPtrW(w, GWLP_USERDATA, light as isize);
+        for id in [
+            4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+        ] {
+            let visible = matches!(id, 5 | 6 | 20..=25) == light;
+            ShowWindow(GetDlgItem(w, id), if visible { SW_SHOWNA } else { SW_HIDE });
+        }
+        RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+}
+fn block(dc: HDC, x: i32, y: i32, width: i32, height: i32, c: u32) {
+    fill(
+        dc,
+        RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        },
+        c,
+    );
+}
+fn preview(w: HWND) -> u32 {
+    let c = rgb(&field(w, 6)).unwrap_or(0);
+    let amount = field(w, 5).parse::<u32>().unwrap_or(0).min(100);
+    [0, 8, 16]
+        .into_iter()
+        .fold(0, |out, n| out | ((((c >> n) & 255) * amount / 100) << n))
+}
 fn paint(w: HWND) {
     unsafe {
         let mut ps = std::mem::zeroed();
         let dc = BeginPaint(w, &mut ps);
-        for (left, top, right, bottom, c) in [
-            (0, 0, 860, 3, GREEN),
-            (24, 88, 364, 524, PANEL),
-            (380, 88, 836, 524, PANEL),
-            (658, 352, 804, 388, rgb(&field(w, 6)).unwrap_or(INPUT)),
-        ] {
-            fill(
-                dc,
-                RECT {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                },
-                c,
-            );
-        }
-        label(dc, 26, 22, 30, GREEN, "L A Z E R");
-        label(dc, 194, 34, 15, WHITE, "DASHBOARD");
-        label(dc, 700, 34, 14, MUTED, "PREVIEW  /  0.2");
-        label(dc, 46, 109, 20, WHITE, "Detected models");
-        label(dc, 46, 285, 20, WHITE, "Saved profiles");
-        label(dc, 410, 112, 26, WHITE, "Profile editor");
+        let light = lighting(w);
+        block(dc, 0, 0, 1000, 648, BG);
+        block(dc, 0, 0, 1000, 54, GREEN);
+        block(dc, 0, 54, 252, 544, SIDEBAR);
+        label(dc, 24, 10, 26, BG, "L A Z E R");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.3");
+        label(dc, 20, 83, 14, GREEN, "MY DEVICES");
+        label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
+        label(dc, 282, 75, 25, WHITE, "Basilisk V3 Pro");
         label(
             dc,
-            410,
-            153,
-            15,
-            MUTED,
-            "Live DPI: Basilisk V3 Pro dongle only. Lighting is local.",
-        );
-        for (x, y, t) in [
-            (410, 197, "PROFILE NAME"),
-            (410, 264, "DPI"),
-            (620, 264, "BRIGHTNESS  %"),
-            (410, 331, "LIGHTING COLOR"),
-            (658, 331, "COLOR PREVIEW"),
-        ] {
-            label(dc, x, y, 13, MUTED, t);
-        }
-        label(
-            dc,
-            410,
-            405,
+            282,
+            111,
             14,
             MUTED,
-            "Saving under an existing name replaces that preset.",
+            "HYPERSPEED     /     WIRELESS RECEIVER",
         );
+        block(dc, 280, 150, 692, 297, PANEL);
+        block(dc, 493, 174, 1, 248, INPUT);
+        art::mouse(dc, 302, 182, if light { preview(w) } else { GREEN });
+        if light {
+            label(dc, 524, 175, 20, GREEN, "LIGHTING PREVIEW");
+            label(
+                dc,
+                524,
+                212,
+                15,
+                MUTED,
+                "Local preview only. The mouse lighting stays unchanged.",
+            );
+            label(dc, 524, 256, 13, MUTED, "HEX COLOR");
+            label(dc, 743, 256, 13, MUTED, "BRIGHTNESS  %");
+            label(dc, 524, 342, 13, MUTED, "QUICK COLORS");
+        } else {
+            label(dc, 524, 175, 20, GREEN, "SENSITIVITY");
+            label(
+                dc,
+                524,
+                212,
+                15,
+                MUTED,
+                "DPI for both axes   /   100 to 30,000 in steps of 50",
+            );
+            label(dc, 745, 260, 15, WHITE, "DPI");
+            label(dc, 524, 310, 13, MUTED, "QUICK PRESETS");
+            label(dc, 524, 401, 13, MUTED, "Applies immediately");
+        }
+        block(dc, 280, 465, 692, 108, PANEL);
+        label(dc, 306, 480, 14, GREEN, "LOCAL PROFILE");
+        label(
+            dc,
+            306,
+            543,
+            13,
+            MUTED,
+            "Save with a new name to keep a copy. Saving does not change the mouse.",
+        );
+        block(dc, 0, 598, 1000, 1, INPUT);
+        block(dc, 22, 621, 7, 7, GREEN);
         EndPaint(w, &ps);
+    }
+}
+fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
+    let dc = item.hDC;
+    let r = item.rcItem;
+    let id = item.CtlID;
+    let pressed = item.itemState & 1 != 0;
+    if id == 1 {
+        fill(dc, r, if pressed { INPUT } else { SIDEBAR });
+        if item.itemID == u32::MAX {
+            return;
+        }
+        let i = item.itemID as usize;
+        unsafe {
+            let len = SendMessageW(item.hwndItem, LB_GETTEXTLEN, i, 0);
+            if !(0..=1024).contains(&len) {
+                return;
+            }
+            let mut text = vec![0u16; len as usize + 1];
+            SendMessageW(item.hwndItem, LB_GETTEXT, i, text.as_mut_ptr() as isize);
+            let name = String::from_utf16_lossy(&text[..len as usize]);
+            let (name, pid) = name.split_once("   (").unwrap_or((&name, ""));
+            let live = pid == "1532:00ab)";
+            let c = if live { GREEN } else { MUTED };
+            block(dc, 8, r.top + 11, 3, 30, c);
+            label(
+                dc,
+                21,
+                r.top + 5,
+                16,
+                WHITE,
+                name.trim_start_matches("Razer "),
+            );
+            if !pid.is_empty() {
+                label(
+                    dc,
+                    21,
+                    r.top + 28,
+                    12,
+                    c,
+                    if live {
+                        "HYPERSPEED   /   DPI"
+                    } else {
+                        pid.trim_end_matches(')')
+                    },
+                );
+            }
+        }
+        return;
+    }
+    let text = field(w, id as i32);
+    let nav = matches!(id, 13 | 14);
+    let chosen = if nav {
+        (id == 14) == lighting(w)
+    } else {
+        (15..=19).contains(&id) && text == field(w, 4)
+    };
+    let primary = id == 12 || chosen;
+    let swatch = (20..=25).contains(&id);
+    let bg = if pressed {
+        0x82b082
+    } else if nav && chosen {
+        0x35bd35
+    } else if primary || nav {
+        GREEN
+    } else {
+        INPUT
+    };
+    fill(dc, r, bg);
+    if swatch {
+        if text.eq_ignore_ascii_case(&field(w, 6)) {
+            fill(dc, r, WHITE);
+        }
+        block(dc, 3, 3, r.right - 6, r.bottom - 6, rgb(&text).unwrap_or(0));
+    } else {
+        let mut buf = wide(&text);
+        let mut rect = r;
+        unsafe {
+            let old = SelectObject(dc, SendMessageW(item.hwndItem, WM_GETFONT, 0, 0) as _);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, if primary || nav { BG } else { WHITE });
+            DrawTextW(
+                dc,
+                buf.as_mut_ptr(),
+                -1,
+                &mut rect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            SelectObject(dc, old);
+        }
+        if nav && chosen {
+            block(dc, 0, 50, r.right, 4, BG);
+        }
+    }
+    if item.itemState & 16 != 0 {
+        unsafe {
+            DrawFocusRect(dc, &r);
+        }
     }
 }
 const RESCAN_TIMER: usize = 1;
@@ -276,56 +440,41 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = (a & 65535) as i32;
-                if id == 6 && a >> 16 == EN_CHANGE as usize {
+                if (4..=6).contains(&id) && a >> 16 == EN_CHANGE as usize {
                     InvalidateRect(
                         w,
                         &RECT {
-                            left: 658,
-                            top: 352,
-                            right: 804,
-                            bottom: 388,
+                            left: 280,
+                            top: 150,
+                            right: 493,
+                            bottom: 447,
                         },
                         0,
                     );
+                    for child in 15..=25 {
+                        let button = GetDlgItem(w, child);
+                        if !button.is_null() {
+                            InvalidateRect(button, null(), 0);
+                        }
+                    }
                 }
-                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11 | 12) && a >> 16 == 0))
+                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=27) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
                 }
             }
             WM_DRAWITEM if b != 0 => {
-                let item = &*(b as *const DRAWITEMSTRUCT);
-                let primary = item.CtlID == 8;
-                fill(
-                    item.hDC,
-                    item.rcItem,
-                    if item.itemState & 1 != 0 {
-                        0x80a080
-                    } else if primary {
-                        GREEN
-                    } else {
-                        INPUT
-                    },
-                );
-                label(
-                    item.hDC,
-                    12,
-                    7,
-                    15,
-                    if primary { 0x111111 } else { WHITE },
-                    &field(w, item.CtlID as i32),
-                );
-                if item.itemState & 16 != 0 {
-                    DrawFocusRect(item.hDC, &item.rcItem);
-                }
+                draw_control(w, &*(b as *const DRAWITEMSTRUCT));
                 return 1;
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSTATIC => {
                 let dc = a as HDC;
                 SetTextColor(dc, WHITE);
-                let c = if msg == WM_CTLCOLORSTATIC {
-                    0x151413
+                let c = if msg == WM_CTLCOLORLISTBOX && b as HWND == GetDlgItem(w, 1) {
+                    SIDEBAR
+                } else if msg == WM_CTLCOLORSTATIC {
+                    BG
                 } else {
                     INPUT
                 };
@@ -348,7 +497,7 @@ fn main() {
             hInstance: h,
             lpszClassName: class.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: CreateSolidBrush(0x151413),
+            hbrBackground: CreateSolidBrush(BG),
             ..std::mem::zeroed()
         };
         assert_ne!(RegisterClassW(&wc), 0);
@@ -356,8 +505,8 @@ fn main() {
         let mut r = RECT {
             left: 0,
             top: 0,
-            right: 860,
-            bottom: 580,
+            right: 1000,
+            bottom: 648,
         };
         AdjustWindowRect(&mut r, style, 0);
         let w = CreateWindowExW(
@@ -392,28 +541,49 @@ fn main() {
             wide("Segoe UI").as_ptr(),
         );
         for (id, x, y, width, height, text) in [
-            (1, 46, 154, 296, 108, ""),
-            (7, 249, 104, 93, 34, "Rescan"),
-            (2, 46, 325, 296, 121, ""),
-            (9, 46, 462, 153, 36, "Delete selected"),
-            (3, 410, 218, 394, 32, "Everyday"),
-            (4, 410, 285, 183, 32, "1600"),
-            (5, 620, 285, 184, 32, "75"),
-            (6, 410, 352, 220, 36, "#66ED62"),
-            (8, 410, 453, 126, 38, "Save profile"),
-            (11, 548, 453, 116, 38, "Read DPI"),
-            (12, 676, 453, 128, 38, "Apply DPI"),
+            (13, 252, 0, 168, 54, "PERFORMANCE"),
+            (14, 420, 0, 136, 54, "LIGHTING"),
+            (1, 12, 124, 228, 224, ""),
+            (7, 153, 74, 79, 32, "Rescan"),
+            (2, 20, 398, 212, 112, ""),
+            (9, 20, 527, 143, 33, "Delete selected"),
+            (3, 306, 505, 435, 30, "Everyday"),
+            (8, 766, 502, 177, 36, "Save profile"),
+            (4, 574, 253, 108, 32, "1600"),
+            (26, 524, 250, 40, 36, "-"),
+            (27, 692, 250, 40, 36, "+"),
+            (5, 743, 280, 152, 32, "75"),
+            (6, 524, 280, 190, 32, "#66ED62"),
+            (11, 687, 389, 116, 38, "Read DPI"),
+            (12, 817, 389, 126, 38, "Apply DPI"),
             (
                 10,
-                26,
-                539,
-                810,
-                38,
-                "Create your first preset or select a saved profile.",
+                43,
+                613,
+                930,
+                30,
+                "Ready. Saving a profile stores your settings locally.",
             ),
+            (15, 524, 333, 75, 36, PRESETS[0]),
+            (16, 610, 333, 75, 36, PRESETS[1]),
+            (17, 696, 333, 75, 36, PRESETS[2]),
+            (18, 782, 333, 75, 36, PRESETS[3]),
+            (19, 868, 333, 75, 36, PRESETS[4]),
+            (20, 524, 366, 60, 39, SWATCHES[0]),
+            (21, 596, 366, 60, 39, SWATCHES[1]),
+            (22, 668, 366, 60, 39, SWATCHES[2]),
+            (23, 740, 366, 60, 39, SWATCHES[3]),
+            (24, 812, 366, 60, 39, SWATCHES[4]),
+            (25, 884, 366, 60, 39, SWATCHES[5]),
         ] {
             let (kind, flags) = match id {
-                1 | 2 => (
+                1 => (
+                    "LISTBOX",
+                    WS_VSCROLL
+                        | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOSEL)
+                            as u32,
+                ),
+                2 => (
                     "LISTBOX",
                     WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
                 ),
@@ -437,7 +607,16 @@ fn main() {
             );
             assert!(!child.is_null());
             SendMessageW(child, WM_SETFONT, font as usize, 1);
+            if id == 1 {
+                SendMessageW(child, LB_SETITEMHEIGHT, 0, 54);
+            }
             if kind == "EDIT" {
+                SendMessageW(
+                    child,
+                    windows_sys::Win32::UI::Controls::EM_SETMARGINS,
+                    3,
+                    8 | (8 << 16),
+                );
                 SendMessageW(
                     child,
                     windows_sys::Win32::UI::Controls::EM_SETLIMITTEXT,
@@ -446,6 +625,7 @@ fn main() {
                 );
             }
         }
+        tab(w, false);
         for result in [refresh(w), reload(w)] {
             if let Err(e) = result {
                 set(w, 10, &e);
