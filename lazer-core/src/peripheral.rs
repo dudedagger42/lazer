@@ -460,7 +460,7 @@ pub fn live_sender(device: usize) -> impl FnMut(&[u32]) -> Result<&'static str, 
             handle = Some(d);
         }
         let d = handle.as_ref().unwrap();
-        if device == 0 {
+        let result = if device == 0 {
             transfer(
                 d,
                 &crate::basilisk::lighting_reports([colors[0], colors[1], colors[2]]),
@@ -468,7 +468,12 @@ pub fn live_sender(device: usize) -> impl FnMut(&[u32]) -> Result<&'static str, 
             )
         } else {
             transfer(d, &pixel_frames(pid, |index| colors[index]), true)
+        };
+        if result.is_err() {
+            // Reopen on the next frame in case the handle went stale.
+            handle = None;
         }
+        result
     }
 }
 

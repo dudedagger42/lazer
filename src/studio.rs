@@ -981,6 +981,7 @@ const STARTING: u8 = 0;
 const RUNNING: u8 = 1;
 const UNCONFIRMED: u8 = 2;
 const FAILED: u8 = 3;
+const GIVE_UP: std::time::Duration = std::time::Duration::from_secs(5);
 struct Output {
     device: usize,
     tx: std::sync::mpsc::SyncSender<Arc<Vec<u32>>>,
@@ -1001,6 +1002,9 @@ impl Output {
             .name(format!("studio-{device}"))
             .spawn(move || {
                 let mut prior = Vec::new();
+                // A busy reply or a competing reader can fail one frame.
+                // Keep streaming; give up only after errors for GIVE_UP.
+                let mut failing: Option<std::time::Instant> = None;
                 while let Ok(frame) = rx.recv() {
                     let colors = &frame[a..b];
                     if prior == colors {
@@ -1009,12 +1013,20 @@ impl Output {
                     let next = match send(colors) {
                         Ok("unconfirmed") => UNCONFIRMED,
                         Ok(_) => RUNNING,
-                        Err(_) => FAILED,
+                        Err(_) => {
+                            let since = *failing.get_or_insert_with(std::time::Instant::now);
+                            if since.elapsed() >= GIVE_UP {
+                                state.store(FAILED, Ordering::Relaxed);
+                                break;
+                            }
+                            prior.clear();
+                            state.store(UNCONFIRMED, Ordering::Relaxed);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            continue;
+                        }
                     };
+                    failing = None;
                     state.store(next, Ordering::Relaxed);
-                    if next == FAILED {
-                        break;
-                    }
                     prior.clear();
                     prior.extend_from_slice(colors);
                 }
@@ -1135,5 +1147,28 @@ fn missing_ack_does_not_stop_wave() {
             color
         );
     }
+    drop(Stream(vec![out]));
+}
+#[test]
+fn busy_reply_does_not_stop_wave() {
+    use std::sync::mpsc::channel;
+    let (tx, rx) = channel();
+    let mut first = true;
+    let out = Output::spawn(3, move |colors| {
+        tx.send(colors[0]).unwrap();
+        if std::mem::take(&mut first) {
+            return Err("Rejected 0f/03 (status 3)".into());
+        }
+        Ok("accepted")
+    })
+    .unwrap();
+    for color in [1, 2] {
+        out.tx.send(Arc::new(vec![color; COUNT])).unwrap();
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+            color
+        );
+    }
+    assert_eq!(out.status.load(Ordering::Relaxed), RUNNING);
     drop(Stream(vec![out]));
 }
