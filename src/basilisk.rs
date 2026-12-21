@@ -69,6 +69,40 @@ fn decode(p: &Report) -> Result<(u16, u16), String> {
     Ok((x, y))
 }
 
+// One row of 13 RGB LEDs. The strip occupies the last eleven columns.
+// The HID report ID accounts for the extra byte before the protocol header.
+fn lighting_reports(colors: [u32; 3]) -> [Report; 2] {
+    let mut frame = [0; 91];
+    frame[2] = 0x1f;
+    frame[6..9].copy_from_slice(&[44, 0x0f, 3]);
+    frame[13] = 12;
+    for (i, led) in frame[14..53].as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        // Win32 COLORREF stores red in the low byte.
+        led.copy_from_slice(&colors[i.min(2)].to_le_bytes()[..3]);
+    }
+    frame[89] = checksum(&frame);
+    let mut activate = [0; 91];
+    activate[2] = 0x1f;
+    activate[6..9].copy_from_slice(&[12, 0x0f, 2]);
+    activate[11] = 8;
+    activate[89] = checksum(&activate);
+    [frame, activate]
+}
+
+#[test]
+fn zone_order_and_activation() {
+    let [frame, mode] = lighting_reports([0x030201, 0x060504, 0x090807]);
+    assert_eq!(
+        &frame[6..20],
+        &[44, 15, 3, 0, 0, 0, 0, 12, 1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(&frame[20..53], &[7, 8, 9].repeat(11));
+    assert_eq!(&mode[6..12], &[12, 15, 2, 0, 0, 8]);
+    for p in [frame, mode] {
+        assert_eq!(p[89], checksum(&p));
+    }
+}
+
 pub struct Basilisk(HidDevice);
 impl Basilisk {
     pub fn open() -> Result<Self, String> {
@@ -89,6 +123,19 @@ impl Basilisk {
         info.open_device(&api)
             .map(Self)
             .map_err(|e| format!("Cannot open Basilisk: {e}"))
+    }
+    pub fn lighting(&self, colors: [u32; 3]) -> Result<(), String> {
+        // Verify this receiver is awake before sending either write-only command.
+        self.read()?;
+        for (i, report) in lighting_reports(colors).iter().enumerate() {
+            if i == 1 {
+                sleep(Duration::from_millis(15));
+            }
+            self.0
+                .send_feature_report(report)
+                .map_err(|e| format!("Lighting step {} failed: {e}", i + 1))?;
+        }
+        Ok(())
     }
     pub fn read(&self) -> Result<(u16, u16), String> {
         decode(&exchange(&self.0, None)?)

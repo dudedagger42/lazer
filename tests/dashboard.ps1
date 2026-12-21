@@ -64,6 +64,11 @@ try {
     if ($entry.ToString() -ne '850') { throw 'Preset or step failed' }
     Send-LazerEvent 0x111 14
     Send-LazerEvent 0x111 20
+    Send-LazerEvent 0x111 31
+    Send-LazerEvent 0x111 (0x1000000 + 28)
+    Send-LazerEvent 0x111 21
+    Send-LazerEvent 0x111 (0x1000000 + 29)
+    Send-LazerEvent 0x111 24
     $edit = [LazerProbe]::GetDlgItem($window,6)
     $null = [LazerProbe]::SetText($edit,12,[IntPtr]::Zero,'#123456')
     $value = New-Object Text.StringBuilder 128
@@ -83,6 +88,8 @@ try {
     $saved = Read-LazerWrites
     $file = Join-Path $root 'Lazer\profiles.json'
     if ((Get-Content $file -Raw | ConvertFrom-Json).items[0].color -ne '#123456') { throw 'Edit lost during refresh' }
+    $preset = (Get-Content $file -Raw | ConvertFrom-Json).items[0]
+    if ($preset.wheel -ne '#00E5FF' -or $preset.logo -ne '#FF3871') { throw 'Zone edits lost' }
     1..10 | ForEach-Object { Send-LazerEvent 0x111 8 }
     if ((Read-LazerWrites) -ne $saved) { throw 'Unchanged profile triggered writes' }
     Send-LazerEvent 0x10 0

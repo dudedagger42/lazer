@@ -10,6 +10,10 @@ pub struct Profile {
     pub dpi: u32,
     pub brightness: u32,
     pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -153,13 +157,18 @@ fn validate_profile(profile: &Profile) -> Result<(), String> {
     if profile.brightness > 100 {
         return Err("Brightness must be between 0 and 100".to_owned());
     }
-    if profile.color.len() != 7
-        || !profile.color.starts_with('#')
-        || !profile.color[1..]
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err("Color must use #RRGGBB format".to_owned());
+    for (label, color) in [
+        ("Color", Some(profile.color.as_str())),
+        ("Wheel color", profile.wheel.as_deref()),
+        ("Logo color", profile.logo.as_deref()),
+    ] {
+        if let Some(color) = color
+            && (color.len() != 7
+                || !color.starts_with('#')
+                || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(format!("{label} must use #RRGGBB format"));
+        }
     }
     Ok(())
 }
@@ -205,6 +214,8 @@ mod tests {
             dpi: 800,
             brightness: 50,
             color: "#12aBcF".into(),
+            wheel: None,
+            logo: None,
         }
     }
 
@@ -257,6 +268,30 @@ mod tests {
         let reloaded = Profiles::load_from(path.clone()).unwrap();
         assert_eq!(reloaded.items().len(), 1);
         assert_eq!(reloaded.items()[0].name, "Game");
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn reads_legacy_profiles_without_optional_colors() {
+        let legacy =
+            r##"{"items":[{"name":"Legacy","dpi":800,"brightness":50,"color":"#12aBcF"}]}"##;
+        let profiles: Profiles = serde_json::from_str(legacy).unwrap();
+        assert_eq!(profiles.items()[0].wheel, None);
+        assert_eq!(profiles.items()[0].logo, None);
+    }
+
+    #[test]
+    fn optional_colors_round_trip_and_validate() {
+        let (mut profiles, path) = store();
+        let mut item = profile("Lighting");
+        item.wheel = Some("#123456".into());
+        item.logo = Some("#ABCDEF".into());
+        profiles.save(item.clone()).unwrap();
+        let loaded = Profiles::load_from(path.clone()).unwrap();
+        assert_eq!(loaded.items()[0], item);
+        item.logo = Some("blue".into());
+        assert!(validate_profile(&item).is_err());
         fs::remove_file(&path).unwrap();
         fs::remove_dir(path.parent().unwrap()).unwrap();
     }

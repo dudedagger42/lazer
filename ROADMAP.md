@@ -22,6 +22,12 @@ Lazer is a lightweight Windows desktop app for discovering Razer peripherals and
 - Keep lighting local only.
 - Apply DPI directly from the Dashboard for the supported dongle and verify each write with a second read.
 
+## 0.4 preview - Static lighting
+
+- Save wheel, logo and grouped underglow colors with each profile.
+- Preview on an original top-down illustration and send one custom frame on request.
+- Verify zone ordering on physical hardware before extending independent strip controls.
+
 ## 1.0 · Windows release
 
 - Package the app and document supported Windows versions and device capabilities.

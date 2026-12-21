@@ -73,7 +73,25 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             return Ok(());
         }
         20..=25 => {
-            set(w, 6, SWATCHES[(id - 20) as usize]);
+            set(w, active_zone(w), SWATCHES[(id - 20) as usize]);
+            return Ok(());
+        }
+        30 => {
+            let colors = zone_colors(w)?;
+            basilisk::Basilisk::open()?.lighting(colors)?;
+            set(
+                w,
+                10,
+                "Lighting sent to Basilisk V3 Pro. Check the mouse visually. Colors have no readback.",
+            );
+            return Ok(());
+        }
+        31 => {
+            let color = field(w, active_zone(w));
+            rgb(&color).ok_or("Enter a color in #RRGGBB format.")?;
+            for id in ZONES {
+                set(w, id, &color);
+            }
             return Ok(());
         }
         26 | 27 => {
@@ -145,6 +163,8 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                 set(w, 4, &p.dpi.to_string());
                 set(w, 5, &p.brightness.to_string());
                 set(w, 6, &p.color);
+                set(w, 28, p.wheel.as_deref().unwrap_or(&p.color));
+                set(w, 29, p.logo.as_deref().unwrap_or(&p.color));
                 set(
                     w,
                     10,
@@ -162,6 +182,8 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "Enter brightness from 0 to 100.")?,
                 color: field(w, 6),
+                wheel: (field(w, 28) != field(w, 6)).then(|| field(w, 28)),
+                logo: (field(w, 29) != field(w, 6)).then(|| field(w, 29)),
             };
             db.save(p)?;
             reload(w)?;
@@ -212,15 +234,19 @@ const SWATCHES: [&str; 6] = [
 const SIDEBAR: u32 = 0x1c1c1c;
 const BG: u32 = 0x141414;
 fn lighting(w: HWND) -> bool {
-    unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) != 0 }
+    unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) & 1 != 0 }
 }
 fn tab(w: HWND, light: bool) {
     unsafe {
-        SetWindowLongPtrW(w, GWLP_USERDATA, light as isize);
+        SetWindowLongPtrW(
+            w,
+            GWLP_USERDATA,
+            ((active_zone(w) as isize) << 1) | light as isize,
+        );
         for id in [
-            4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+            4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
         ] {
-            let visible = matches!(id, 5 | 6 | 20..=25) == light;
+            let visible = matches!(id, 5 | 6 | 20..=25 | 28..=31) == light;
             ShowWindow(GetDlgItem(w, id), if visible { SW_SHOWNA } else { SW_HIDE });
         }
         RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -238,12 +264,35 @@ fn block(dc: HDC, x: i32, y: i32, width: i32, height: i32, c: u32) {
         c,
     );
 }
-fn preview(w: HWND) -> u32 {
-    let c = rgb(&field(w, 6)).unwrap_or(0);
-    let amount = field(w, 5).parse::<u32>().unwrap_or(0).min(100);
+const ZONES: [i32; 3] = [28, 29, 6];
+fn active_zone(w: HWND) -> i32 {
+    let id = unsafe { GetWindowLongPtrW(w, GWLP_USERDATA) >> 1 } as i32;
+    if ZONES.contains(&id) { id } else { 6 }
+}
+fn dim(c: u32, amount: u32) -> u32 {
     [0, 8, 16]
         .into_iter()
         .fold(0, |out, n| out | ((((c >> n) & 255) * amount / 100) << n))
+}
+fn zone_colors(w: HWND) -> Result<[u32; 3], String> {
+    let amount = field(w, 5)
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n <= 100)
+        .ok_or("Enter brightness from 0 to 100.")?;
+    let mut colors = [0; 3];
+    for (i, id) in ZONES.into_iter().enumerate() {
+        colors[i] = dim(
+            rgb(&field(w, id)).ok_or("Use #RRGGBB for every lighting zone.")?,
+            amount,
+        );
+    }
+    Ok(colors)
+}
+#[test]
+fn channel_scaling() {
+    assert_eq!(dim(0x123456, 50), 0x091a2b);
+    assert_eq!(dim(0xffffff, 0), 0);
 }
 fn paint(w: HWND) {
     unsafe {
@@ -254,7 +303,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.3");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.4");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, "Basilisk V3 Pro");
@@ -268,20 +317,43 @@ fn paint(w: HWND) {
         );
         block(dc, 280, 150, 692, 297, PANEL);
         block(dc, 493, 174, 1, 248, INPUT);
-        art::mouse(dc, 302, 182, if light { preview(w) } else { GREEN });
+        let colors = zone_colors(w).unwrap_or([0; 3]);
+        art::mouse(dc, 302, 182, colors);
         if light {
-            label(dc, 524, 175, 20, GREEN, "LIGHTING PREVIEW");
+            label(dc, 524, 166, 20, GREEN, "STATIC LIGHTING");
+            for (i, title) in ["WHEEL", "LOGO", "UNDERGLOW"].iter().enumerate() {
+                let x = 524 + i as i32 * 144;
+                label(
+                    dc,
+                    x,
+                    204,
+                    13,
+                    if ZONES[i] == active_zone(w) {
+                        GREEN
+                    } else {
+                        MUTED
+                    },
+                    title,
+                );
+                block(dc, x, 256, 130, 4, colors[i]);
+            }
             label(
                 dc,
                 524,
-                212,
-                15,
+                273,
+                13,
                 MUTED,
-                "Local preview only. The mouse lighting stays unchanged.",
+                "Select a field above, then choose a color or type #RRGGBB.",
             );
-            label(dc, 524, 256, 13, MUTED, "HEX COLOR");
-            label(dc, 743, 256, 13, MUTED, "BRIGHTNESS  %");
-            label(dc, 524, 342, 13, MUTED, "QUICK COLORS");
+            label(dc, 524, 355, 13, MUTED, "BRIGHTNESS  %");
+            label(
+                dc,
+                524,
+                409,
+                13,
+                MUTED,
+                "Experimental   /   Check colors on the mouse after applying.",
+            );
         } else {
             label(dc, 524, 175, 20, GREEN, "SENSITIVITY");
             label(
@@ -366,7 +438,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     } else {
         (15..=19).contains(&id) && text == field(w, 4)
     };
-    let primary = id == 12 || chosen;
+    let primary = matches!(id, 12 | 30) || chosen;
     let swatch = (20..=25).contains(&id);
     let bg = if pressed {
         0x82b082
@@ -379,7 +451,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     };
     fill(dc, r, bg);
     if swatch {
-        if text.eq_ignore_ascii_case(&field(w, 6)) {
+        if text.eq_ignore_ascii_case(&field(w, active_zone(w))) {
             fill(dc, r, WHITE);
         }
         block(dc, 3, 3, r.right - 6, r.bottom - 6, rgb(&text).unwrap_or(0));
@@ -440,13 +512,21 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = (a & 65535) as i32;
-                if (4..=6).contains(&id) && a >> 16 == EN_CHANGE as usize {
+                let focus = ZONES.contains(&id) && a >> 16 == EN_SETFOCUS as usize;
+                if focus {
+                    SetWindowLongPtrW(
+                        w,
+                        GWLP_USERDATA,
+                        ((id as isize) << 1) | lighting(w) as isize,
+                    );
+                }
+                if focus || (matches!(id, 4..=6 | 28 | 29) && a >> 16 == EN_CHANGE as usize) {
                     InvalidateRect(
                         w,
                         &RECT {
                             left: 280,
                             top: 150,
-                            right: 493,
+                            right: 972,
                             bottom: 447,
                         },
                         0,
@@ -458,7 +538,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                         }
                     }
                 }
-                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=27) && a >> 16 == 0))
+                if ((id == 2 && a >> 16 == 1) || (matches!(id, 7..=9 | 11..=31) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -552,8 +632,12 @@ fn main() {
             (4, 574, 253, 108, 32, "1600"),
             (26, 524, 250, 40, 36, "-"),
             (27, 692, 250, 40, 36, "+"),
-            (5, 743, 280, 152, 32, "75"),
-            (6, 524, 280, 190, 32, "#66ED62"),
+            (5, 524, 374, 112, 28, "75"),
+            (28, 524, 226, 130, 30, "#66ED62"),
+            (29, 668, 226, 130, 30, "#66ED62"),
+            (31, 661, 364, 116, 38, "Copy to all"),
+            (30, 789, 364, 153, 38, "Apply lighting"),
+            (6, 812, 226, 130, 30, "#66ED62"),
             (11, 687, 389, 116, 38, "Read DPI"),
             (12, 817, 389, 126, 38, "Apply DPI"),
             (
@@ -569,12 +653,12 @@ fn main() {
             (17, 696, 333, 75, 36, PRESETS[2]),
             (18, 782, 333, 75, 36, PRESETS[3]),
             (19, 868, 333, 75, 36, PRESETS[4]),
-            (20, 524, 366, 60, 39, SWATCHES[0]),
-            (21, 596, 366, 60, 39, SWATCHES[1]),
-            (22, 668, 366, 60, 39, SWATCHES[2]),
-            (23, 740, 366, 60, 39, SWATCHES[3]),
-            (24, 812, 366, 60, 39, SWATCHES[4]),
-            (25, 884, 366, 60, 39, SWATCHES[5]),
+            (20, 524, 299, 60, 39, SWATCHES[0]),
+            (21, 596, 299, 60, 39, SWATCHES[1]),
+            (22, 668, 299, 60, 39, SWATCHES[2]),
+            (23, 740, 299, 60, 39, SWATCHES[3]),
+            (24, 812, 299, 60, 39, SWATCHES[4]),
+            (25, 884, 299, 60, 39, SWATCHES[5]),
         ] {
             let (kind, flags) = match id {
                 1 => (
@@ -587,7 +671,7 @@ fn main() {
                     "LISTBOX",
                     WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
                 ),
-                3..=6 => ("EDIT", ES_AUTOHSCROLL as u32),
+                3..=6 | 28 | 29 => ("EDIT", ES_AUTOHSCROLL as u32),
                 10 => ("STATIC", 0),
                 _ => ("BUTTON", BS_OWNERDRAW as u32),
             };
