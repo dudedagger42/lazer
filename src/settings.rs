@@ -39,6 +39,8 @@ const IMPORT: i32 = 160;
 pub const UPDATES: i32 = 161;
 pub const MACROS_TAB: i32 = 162;
 pub const CLOSE_NOTICE: i32 = 163;
+/// "Device missing?" support report, bottom-right of the Devices page.
+pub const REPORT: i32 = 164;
 /// Accent presets; the first is the default.
 const ACCENTS: [&str; 6] = [
     "#65EB97", "#44D62C", "#00E5FF", "#367BFF", "#B564FF", "#FFB32E",
@@ -54,6 +56,7 @@ pub fn controls() -> Vec<(i32, i32, i32, i32, i32, &'static str)> {
         (GEAR, 958, 10, 34, 34, "Settings"),
         (MACROS_TAB, 531, 0, 120, 54, "Macros"),
         (CLOSE_NOTICE, 932, 77, 28, 28, "Close"),
+        (REPORT, 744, 548, 220, 36, "Device missing? Get a report"),
         (HEX, 72, 270, 110, 20, "#65EB97"),
         (MACROS, 536, 264, 220, 40, "Show Macros tab: Off"),
         (EXPORT, 60, 484, 150, 40, "Export..."),
@@ -75,6 +78,10 @@ pub fn place(id: i32) -> Option<(i32, i32, i32, i32)> {
         CLOSE_NOTICE => {
             let (ox, ex, oy) = spread(GRID);
             (ox + ex, 0, oy, 0)
+        }
+        REPORT => {
+            let (ox, ex, oy) = spread(GRID);
+            (ox + ex, 0, oy + crate::window::grid_height(), 0)
         }
         151..=161 => {
             let (ox, ex, oy) = spread(POWER);
@@ -180,6 +187,7 @@ pub fn devices_shown(w: HWND, on: bool) {
                 SW_HIDE
             },
         );
+        ShowWindow(GetDlgItem(w, REPORT), if on { SW_SHOWNA } else { SW_HIDE });
     }
 }
 fn show(w: HWND, page: Page) {
@@ -286,6 +294,7 @@ pub fn command(w: HWND, id: i32, notify: u32) -> Option<Result<(), String>> {
             crate::redraw(w);
             save()
         }
+        REPORT => crate::support::write(w).map(|_| ()),
         HEX if notify == EN_CHANGE => accent(w, &field(w, HEX), false),
         HEX => Ok(()),
         id if SWATCH.contains(&id) => accent(w, ACCENTS[(id - SWATCH.start()) as usize], true),

@@ -12,6 +12,7 @@ mod power;
 mod profiles;
 mod scenes;
 mod studio;
+mod support;
 mod updater;
 mod window;
 use lazer_core::{basilisk, devices, peripheral};
@@ -828,7 +829,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14 | 162);
-    let chosen = if (150..=163).contains(&id) {
+    let chosen = if (150..=164).contains(&id) {
         settings::chosen(id as i32)
     } else if id == 90 {
         !studio::advanced()
@@ -856,7 +857,7 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     let swatch = (20..=25).contains(&id) || (152..=157).contains(&id);
     let surface = match id {
         7 | 9 | 13 | 14 | 90 | 91 | 104 | 111 | 119..=122 | 124..=126 | 129 | 150 | 162 => SIDEBAR,
-        34 | 38 | 40 | 41 | 54..=56 | 96 | 97 | 128 => BG,
+        34 | 38 | 40 | 41 | 54..=56 | 96 | 97 | 128 | 164 => BG,
         _ => PANEL,
     };
     fill(dc, r, surface);
@@ -1156,7 +1157,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     | 150
                     | 162 => SIDEBAR,
                     163 => tint(),
-                    34 | 38 | 40 | 41 | 54..=56 | 92..=97 => BG,
+                    34 | 38 | 40 | 41 | 54..=56 | 92..=97 | 164 => BG,
                     _ => PANEL,
                 };
                 fill(item.hDC, item.rcItem, bg);
