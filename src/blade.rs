@@ -77,6 +77,20 @@ struct Mode {
 fn fan_mode(zone: u8, mode: Mode) -> Packet {
     packet(TX, 13, 2, &[0, zone, mode.profile, u8::from(mode.manual)])
 }
+/// Firmware performance profiles, from the public razer-ctl notes for the
+/// 0x029F Blade 16 (2023): Balanced 0, Custom 4, Silent 5. Lazer's Boost is
+/// Custom with CPU Boost (3) and GPU High (2), as Synapse offers it.
+pub const BALANCED: u8 = 0;
+pub const CUSTOM: u8 = 4;
+pub const SILENT: u8 = 5;
+const CPU: u8 = 1;
+const GPU: u8 = 2;
+const CPU_BOOST: u8 = 3;
+const GPU_HIGH: u8 = 2;
+/// Sets one fan zone's profile with firmware fan control.
+fn profile_write(zone: u8, profile: u8) -> Packet {
+    packet(TX, 13, 2, &[1, zone, profile, 0])
+}
 fn fan_speed(zone: u8) -> Packet {
     packet(TX, 13, 1, &[1, zone, 50])
 }
@@ -153,6 +167,9 @@ pub struct Snapshot {
     pub manual: [bool; 2],
     pub cap: u8,
     pub max_fan: Option<bool>,
+    /// Firmware profile of fan zone 1, and the CPU and GPU levels in Custom.
+    pub profile: u8,
+    pub levels: Option<[u8; 2]>,
 }
 impl<T: Transport> Controller<T> {
     fn read_fan(&self, zone: u8, cmd: u8) -> Result<[u8; 2]> {
@@ -191,12 +208,72 @@ impl<T: Transport> Controller<T> {
         decode_limit(self.raw_cap()?)
     }
     pub fn snapshot(&self) -> Result<Snapshot> {
+        let modes = [self.mode(1)?, self.mode(2)?];
         Ok(Snapshot {
             rpm: [self.rpm(1)?, self.rpm(2)?],
-            manual: [self.mode(1)?.manual, self.mode(2)?.manual],
+            manual: [modes[0].manual, modes[1].manual],
             cap: self.cap()?,
             max_fan: self.max_flag().ok(),
+            profile: modes[0].profile,
+            levels: if modes[0].profile == CUSTOM {
+                self.levels().ok()
+            } else {
+                None
+            },
         })
+    }
+    fn level(&self, cluster: u8) -> Result<u8> {
+        Ok(self.0.exchange(packet(TX, 13, 0x87, &[0, cluster, 0]))?[11])
+    }
+    fn levels(&self) -> Result<[u8; 2]> {
+        Ok([self.level(CPU)?, self.level(GPU)?])
+    }
+    /// Switches the firmware performance profile: SILENT, BALANCED, or CUSTOM
+    /// with CPU Boost and GPU High. Every write is read back. Fans return to
+    /// firmware control, so a manual fan setting or Max fan must be off first.
+    pub fn set_profile(&self, profile: u8) -> Result<()> {
+        if ![SILENT, BALANCED, CUSTOM].contains(&profile) {
+            return Err("Unsupported performance mode.".into());
+        }
+        let modes = [self.mode(1)?, self.mode(2)?];
+        if modes.iter().any(|m| m.manual) {
+            return Err("Select Auto and apply fans before changing the mode.".into());
+        }
+        if profile != CUSTOM && self.max_flag()? {
+            return Err("Max fan needs Boost. Select Auto and apply fans first.".into());
+        }
+        if profile == CUSTOM && !supply().0 {
+            return Err("Connect AC power for Boost.".into());
+        }
+        let boost = [CPU_BOOST, GPU_HIGH];
+        if modes.iter().all(|m| m.profile == profile)
+            && (profile != CUSTOM || self.levels()? == boost)
+        {
+            return Ok(());
+        }
+        if modes.iter().any(|m| m.profile != profile) {
+            for z in [1, 2] {
+                self.0.exchange(profile_write(z, profile))?;
+            }
+            // The 0483 can echo success for a write it ignored; trust a re-read.
+            sleep(Duration::from_millis(200));
+            for z in [1, 2] {
+                let m = self.mode(z)?;
+                if m.profile != profile || m.manual {
+                    return Err("The Blade did not confirm the new mode. Refresh to check.".into());
+                }
+            }
+        }
+        if profile == CUSTOM {
+            for (cluster, level) in [(CPU, CPU_BOOST), (GPU, GPU_HIGH)] {
+                self.0.exchange(packet(TX, 13, 7, &[1, cluster, level]))?;
+            }
+            sleep(Duration::from_millis(100));
+            if self.levels()? != boost {
+                return Err("Custom mode set, but the Boost levels were not confirmed.".into());
+            }
+        }
+        Ok(())
     }
     pub fn set_cap(&self, cap: u8) -> Result<bool> {
         let old = self.raw_cap()?;
@@ -329,6 +406,13 @@ mod tests {
         cap: Cell<u8>,
         pmc: Cell<u8>,
         writes: Cell<usize>,
+        profile: Cell<Option<u8>>,
+        levels: Cell<[u8; 2]>,
+    }
+    impl Fake {
+        fn profile(&self) -> u8 {
+            self.profile.get().unwrap_or(4)
+        }
     }
     impl Transport for Fake {
         fn exchange(&self, p: Packet) -> Result<Packet> {
@@ -348,14 +432,26 @@ mod tests {
                     let mut modes = self.manual.get();
                     match cmd {
                         0x82 => {
-                            reply[11] = 4;
+                            reply[11] = self.profile();
                             reply[12] = modes[zone] as u8;
                         }
+                        2 if p[9] == 1 => {
+                            // Profile change: firmware fan control.
+                            assert_eq!(p[12], 0);
+                            self.profile.set(Some(p[11]));
+                        }
                         2 => {
-                            assert_eq!(p[11], 4);
+                            assert_eq!(p[11], self.profile());
                             modes[zone] = p[12] == 1;
                             self.manual.set(modes);
                         }
+                        7 => {
+                            assert_eq!(self.profile(), 4, "levels only in Custom");
+                            let mut l = self.levels.get();
+                            l[(p[10] - 1) as usize] = p[11];
+                            self.levels.set(l);
+                        }
+                        0x87 => reply[11] = self.levels.get()[zone],
                         1 => {
                             assert!(modes[zone]);
                             assert_eq!(p[9], 1);
@@ -415,6 +511,29 @@ mod tests {
             ec.auto().unwrap();
             assert_eq!(ec.0.manual.get(), [false; 2]);
         }
+    }
+    #[test]
+    fn profile_switch_is_read_back_and_skips_no_ops() {
+        let ec = Controller(Fake::default());
+        ec.set_profile(SILENT).unwrap();
+        assert_eq!(ec.0.profile(), SILENT);
+        assert_eq!(ec.0.writes.get(), 2);
+        ec.set_profile(SILENT).unwrap();
+        assert_eq!(ec.0.writes.get(), 2, "no-op must not write");
+        ec.set_profile(BALANCED).unwrap();
+        assert_eq!(ec.0.profile(), BALANCED);
+        assert!(ec.set_profile(1).is_err(), "unknown profiles are refused");
+        ec.0.manual.set([true, false]);
+        assert!(
+            ec.set_profile(SILENT).is_err(),
+            "manual fans block a change"
+        );
+        ec.0.manual.set([false; 2]);
+        ec.0.pmc.set(2);
+        assert!(
+            ec.set_profile(SILENT).is_err(),
+            "Max fan blocks leaving Custom"
+        );
     }
     #[test]
     fn limit_bytes() {

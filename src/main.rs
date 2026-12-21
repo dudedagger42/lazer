@@ -2,7 +2,6 @@
 mod art;
 mod basilisk;
 mod canvas;
-mod cpu;
 mod devices;
 mod display;
 mod editor;
@@ -869,9 +868,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
         let mut rect = r;
         if (59..=61).contains(&id) {
             let glyph = match id {
-                59 => "\u{e9d9}",
-                60 => "\u{e708}",
-                _ => "\u{e713}",
+                59 => "\u{e708}",
+                60 => "\u{e9d9}",
+                _ => "\u{e945}",
             };
             icon(
                 dc,
@@ -1188,17 +1187,10 @@ fn main() {
             (54, 224, 82, 142, 38, "Performance"),
             (55, 374, 82, 110, 38, "Battery"),
             (56, 492, 82, 110, 38, "Display"),
-            (57, 60, 211, 127, 34, "Plugged in"),
-            (58, 194, 211, 127, 34, "On battery"),
-            (59, 60, 262, 156, 90, "Balanced"),
-            (60, 226, 262, 156, 90, "Silent"),
-            (61, 392, 262, 156, 90, "Custom"),
-            (62, 60, 401, 112, 34, "Low"),
-            (63, 184, 401, 112, 34, "Medium"),
-            (64, 308, 401, 112, 34, "High"),
-            (65, 432, 401, 116, 34, "Boost"),
+            (59, 60, 262, 156, 90, "Silent"),
+            (60, 226, 262, 156, 90, "Balanced"),
+            (61, 392, 262, 156, 90, "Boost"),
             (66, 394, 510, 154, 40, "Apply mode"),
-            (67, 60, 510, 144, 40, "Restore prior"),
             (42, 620, 355, 82, 40, "Auto"),
             (77, 834, 355, 106, 40, "Max fan"),
             (43, 710, 355, 116, 40, "5 min boost"),

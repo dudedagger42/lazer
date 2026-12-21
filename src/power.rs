@@ -1,5 +1,5 @@
 use crate::{
-    GREEN, INPUT, MUTED, WHITE, card, cpu, display, label,
+    GREEN, INPUT, MUTED, WHITE, card, display, label,
     peripheral::blade::{self, Controller, Snapshot},
     rounded, set, wide,
 };
@@ -14,11 +14,8 @@ pub const TIMER: usize = 3;
 struct State {
     visible: bool,
     page: u32,
-    ac: bool,
-    current: Option<cpu::Policy>,
-    prior: [Option<cpu::Policy>; 2],
+    /// Selected mode tile (59 Silent, 60 Balanced, 61 Boost) before Apply.
     mode: Option<u32>,
-    level: Option<u32>,
     last_limit: Option<u8>,
     snapshot: Option<Snapshot>,
     cap: Option<u8>,
@@ -47,9 +44,7 @@ pub fn chosen(id: u32) -> bool {
             |choice| choice == id,
         ),
         54..=56 => s.page == id,
-        57 | 58 => s.ac == (id == 57),
-        59..=61 => s.mode == Some(id),
-        62..=65 => s.mode == Some(61) && s.level == Some(id),
+        59..=61 => s.mode.map_or_else(|| active(s) == Some(id), |m| m == id),
         68 => limit(s) < 100,
         70..=76 => display::chosen(id),
         _ => false,
@@ -74,9 +69,7 @@ pub fn show(w: HWND, on: bool) {
     STATE.with_borrow_mut(|s| {
         s.visible = on;
         s.page = 54;
-        s.ac = blade::supply().0;
         s.mode = None;
-        s.level = None;
         s.fan = None;
         s.selected = None;
     });
@@ -257,9 +250,6 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
             if id == 56 {
                 return display::command(w, 69);
             }
-            if id == 54 {
-                read_policy();
-            }
             if id == 54 || STATE.with_borrow(|s| s.cap.is_none()) {
                 refresh()?;
             }
@@ -269,40 +259,24 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
                 "Select a setting and apply to change it. Refresh updates the readings.",
             );
         }
-        57 | 58 => {
-            STATE.with_borrow_mut(|s| s.ac = id == 57);
-            read_policy();
+        59..=61 => {
+            STATE.with_borrow_mut(|s| s.mode = Some(id as u32));
             set(
                 w,
                 10,
-                "Changes apply to the selected power source in your current Windows power plan.",
+                "Apply mode switches the Blade's firmware performance mode.",
             );
         }
-        59..=65 => {
-            STATE.with_borrow_mut(|s| {
-                if id >= 62 {
-                    s.mode = Some(61);
-                    s.level = Some(id as u32);
-                } else {
-                    s.mode = Some(id as u32);
-                }
-            });
-            set(
-                w,
-                10,
-                "Review the CPU settings below. Apply mode updates your Windows power plan.",
-            );
-        }
-        66 | 67 => apply_policy(w, id == 67)?,
+        66 => apply_mode(w)?,
         70..=76 => return display::command(w, id),
         40 | 41 => {
             if STATE.with_borrow(|s| s.page == 56) {
                 return display::command(w, 69);
             }
-            read_policy();
             STATE.with_borrow_mut(|s| {
                 s.selected = None;
                 s.fan = None;
+                s.mode = None;
             });
 
             refresh()?;
@@ -445,7 +419,7 @@ fn action(w: HWND, id: i32) -> Result<(), String> {
 fn belongs(id: i32, page: u32) -> bool {
     match id {
         41 | 54..=56 => true,
-        42..=44 | 77 | 57..=67 => page == 54,
+        42..=44 | 77 | 59..=61 | 66 => page == 54,
         45 | 53 | 68 => page == 55,
         70..=76 => page == 56,
         _ => false,
@@ -456,14 +430,8 @@ fn sync_controls(w: HWND) {
     if !visible() {
         return;
     }
-    let (page, cap, ready, restore) = STATE.with_borrow(|s| {
-        (
-            s.page,
-            limit(s),
-            s.pending.is_none() && s.cap.is_some(),
-            s.prior[s.ac as usize].is_some(),
-        )
-    });
+    let (page, cap, ready) =
+        STATE.with_borrow(|s| (s.page, limit(s), s.pending.is_none() && s.cap.is_some()));
     unsafe {
         for id in 41..=89 {
             let child = GetDlgItem(w, id);
@@ -479,10 +447,13 @@ fn sync_controls(w: HWND) {
                 },
             );
         }
-        EnableWindow(GetDlgItem(w, 67), restore as i32);
-        let (cpu, fan) =
-            STATE.with_borrow(|s| (s.current.is_some() && desired(s).is_some(), s.fan.is_some()));
-        EnableWindow(GetDlgItem(w, 66), cpu as i32);
+        let (mode, fan) = STATE.with_borrow(|s| {
+            (
+                s.snapshot.is_some() && s.mode.is_some() && s.mode != active(s),
+                s.fan.is_some(),
+            )
+        });
+        EnableWindow(GetDlgItem(w, 66), mode as i32);
         EnableWindow(GetDlgItem(w, 44), fan as i32);
         let changed = STATE.with_borrow(|s| s.selected.is_some() && s.selected != s.cap);
         EnableWindow(GetDlgItem(w, 53), (ready && changed) as i32);
@@ -499,70 +470,51 @@ fn sync_controls(w: HWND) {
     };
     set(w, 45, &caption);
 }
-fn read_policy() {
-    let ac = STATE.with_borrow(|s| s.ac);
-    let policy = cpu::read(ac).ok();
-    STATE.with_borrow_mut(|s| {
-        s.current = policy;
-        s.mode = None;
-        s.level = None;
-        if let Some(p) = policy {
-            match (p.max, p.boost) {
-                (100, 0) => s.mode = Some(59),
-                (60, 0) => s.mode = Some(60),
-                values => {
-                    s.level = (62..=65).find(|i| level(*i) == values);
-                    s.mode = Some(61);
-                }
-            }
-        }
-    });
-}
-fn level(id: u32) -> (u32, u32) {
-    match id {
-        62 => (50, 0),
-        63 => (75, 0),
-        64 => (100, 0),
-        _ => (100, 1),
-    }
-}
-fn desired(s: &State) -> Option<(u32, u32)> {
-    match s.mode {
-        Some(59) => Some((100, 0)),
-        Some(60) => Some((60, 0)),
-        Some(61) => s.level.map(level),
+/// The mode tile matching the Blade's firmware profile, if it is one of ours.
+/// Custom counts as Boost only with CPU Boost and GPU High.
+fn active(s: &State) -> Option<u32> {
+    let v = s.snapshot.as_ref()?;
+    match v.profile {
+        blade::SILENT => Some(59),
+        blade::BALANCED => Some(60),
+        blade::CUSTOM if v.levels == Some([3, 2]) => Some(61),
         _ => None,
     }
 }
-fn apply_policy(w: HWND, restore: bool) -> Result<(), String> {
-    let (ac, before, prior, target) =
-        STATE.with_borrow(|s| (s.ac, s.current, s.prior[s.ac as usize], desired(s)));
-    let before = before.ok_or("Windows CPU settings unavailable. Refresh to retry.")?;
-    let (max, boost) = if restore {
-        let p = prior.ok_or("No prior mode in this session.")?;
-        if !before.same_plan(p) {
-            return Err("Switch back to the original Windows power plan first.".into());
-        }
-        (p.max, p.boost)
-    } else {
-        target.ok_or("Choose a CPU level first.")?
+fn mode_name(s: &State) -> String {
+    let Some(v) = s.snapshot.as_ref() else {
+        return "Unavailable".into();
     };
-    if (max, boost) == (before.max, before.boost) {
-        return Err("Already active. No change sent.".into());
+    match (active(s), v.profile) {
+        (Some(59), _) => "Silent".into(),
+        (Some(60), _) => "Balanced".into(),
+        (Some(_), _) => "Boost".into(),
+        (None, blade::CUSTOM) => "Custom (other levels)".into(),
+        (None, n) => format!("Firmware mode {n}"),
     }
-    let now = cpu::apply(ac, before, max, boost)?;
-    STATE.with_borrow_mut(|s| {
-        s.prior[ac as usize] = if restore { None } else { Some(before) };
-        s.current = Some(now);
-    });
-    if restore {
-        read_policy();
+}
+fn apply_mode(w: HWND) -> Result<(), String> {
+    let id = STATE
+        .with_borrow(|s| s.mode)
+        .ok_or("Choose Silent, Balanced or Boost first.")?;
+    let profile = match id {
+        59 => blade::SILENT,
+        60 => blade::BALANCED,
+        _ => blade::CUSTOM,
+    };
+    if STATE.with_borrow(|s| s.expires.is_some()) {
+        return Err("A timed fan boost is running. Choose Auto and apply fans first.".into());
     }
-    set(
-        w,
-        10,
-        "Windows CPU settings verified. This change persists in the active power plan.",
-    );
+    let ec = Controller::connect()?;
+    // Max fan only exists in Boost (firmware Custom); release it first.
+    if profile != blade::CUSTOM {
+        ec.set_max(false, || {})?;
+        STATE.with_borrow_mut(|s| s.owns_max = false);
+    }
+    ec.set_profile(profile)?;
+    STATE.with_borrow_mut(|s| s.mode = None);
+    refresh().map_err(|_| "Mode changed, but readings unavailable. Refresh to retry.")?;
+    set(w, 10, "Performance mode verified by the Blade.");
     Ok(())
 }
 fn limit(s: &State) -> u8 {
@@ -637,32 +589,41 @@ fn performance(dc: HDC, s: &State) {
     card(dc, 36, 150, 536 + ex / 2, 425);
     card(dc, 596 + ex / 2, 150, 368 + ex - ex / 2, 425);
     label(dc, 60, 169, 19, GREEN, "Performance modes");
-    label(dc, 60, 368, 15, WHITE, "CPU");
-    let actual = s
-        .current
-        .map_or("Windows settings unavailable".into(), |p| {
-            format!(
-                "Current   {}% max   /   Boost {}",
-                p.max,
-                if p.boost == 0 { "off" } else { "on" }
-            )
-        });
-    label(dc, 228, 370, 14, MUTED, &actual);
-    let preview = desired(s).map_or("Select a CPU level".into(), |(max, boost)| {
-        format!(
-            "{}% maximum   /   Boost {}",
-            max,
-            if boost == 0 { "off" } else { "on" }
-        )
-    });
-    label(dc, 60, 451, 15, WHITE, &preview);
     label(
         dc,
         60,
-        475,
+        214,
         14,
         MUTED,
-        "Updates the Windows power plan for the selected power source.",
+        "The Blade's own firmware modes, as in Synapse.",
+    );
+    label(
+        dc,
+        60,
+        372,
+        15,
+        WHITE,
+        &format!("Current   {}", mode_name(s)),
+    );
+    let pick = s.mode.or_else(|| active(s));
+    let (title, detail) = match pick {
+        Some(59) => ("Silent", "Quietest fans with lower CPU and GPU power."),
+        Some(60) => ("Balanced", "Firmware default for everyday use."),
+        Some(_) => (
+            "Boost",
+            "Custom mode with CPU Boost and GPU High. Needs AC power.",
+        ),
+        None => ("", "Choose a mode, then Apply mode."),
+    };
+    label(dc, 60, 420, 15, WHITE, title);
+    label(dc, 60, 446, 14, MUTED, detail);
+    label(
+        dc,
+        60,
+        472,
+        14,
+        MUTED,
+        "Max fan works in Boost and turns off when you leave it.",
     );
     crate::window::offset(dc, ex / 2, 0);
     let bar = 144 + ex / 4;
