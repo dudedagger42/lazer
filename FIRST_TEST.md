@@ -1,4 +1,4 @@
-# First test: 0.5.2 preview (Windows)
+# First test: 0.5.3 preview (Windows)
 
 DPI read and apply were exercised by the user on the previous release. This checklist covers the updated interface and confirms that apply still verifies its result.
 
@@ -19,6 +19,10 @@ DPI read and apply were exercised by the user on the previous release. This chec
 - With other RGB controllers closed, choose three distinct colors and apply lighting to one selected device. Check the Huntsman keys, edge, and wrist rest, the three Firefly strip sections, or the Blade keyboard's left, center, and right groups. Verify the other devices retain their previous lighting. Record the model ID, status, and visible colors.
 - Select **All supported** and choose **Zones** to apply three shared colors with multiple supported devices present. Record which devices changed and any errors or skipped devices. Repeat with one supported device disconnected and check the result for the devices still present.
 
+
+## Blade-only verification
+
+Select Blade in My Devices, choose One color, and click Test red. The status line should name only the Blade. Note the status, whether all key rows illuminate, and whether the red persists for 30 seconds without typing. The test changes the draft without saving it. No profiles or power settings are written.
 
 ## One color and Blade timeout
 

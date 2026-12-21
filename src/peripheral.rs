@@ -111,12 +111,12 @@ fn native_static(pid: u16, color: u32) -> Packet {
     let tx = transaction(pid);
     match pid {
         0x0c00 => packet(tx, 3, 10, &[6, r, g, b]),
-        0x0226 | 0x029f => packet(tx, 15, 2, &[0, 5, 1, 0, 0, 1, r, g, b]),
+        0x0226 => packet(tx, 15, 2, &[0, 5, 1, 0, 0, 1, r, g, b]),
         _ => unreachable!(),
     }
 }
 fn is_static(pid: u16, colors: [u32; 3]) -> bool {
-    matches!(pid, 0x0226 | 0x029f | 0x0c00) && colors == [colors[0]; 3]
+    matches!(pid, 0x0226 | 0x0c00) && colors == [colors[0]; 3]
 }
 fn lighting_reply(sent: &Packet, reply: &Packet) -> Option<Result<(), String>> {
     if reply[0] != 0
@@ -125,6 +125,9 @@ fn lighting_reply(sent: &Packet, reply: &Packet) -> Option<Result<(), String>> {
         || reply[7..9] != sent[7..9]
         || reply[89] != crc(reply)
     {
+        return None;
+    }
+    if sent[7..9] == [3, 11] && reply[6] == 52 && reply[10] != sent[10] {
         return None;
     }
     match reply[1] {
@@ -180,20 +183,30 @@ fn frames(pid: u16, colors: [u32; 3]) -> Vec<Packet> {
         result.push(packet(tx, 3, 12, &data));
         result.push(packet(tx, 3, 10, &[5, 0]));
     } else {
-        let (rows, cols) = if pid == 0x0226 { (9, 22) } else { (6, 16) };
-        for row in 0..rows {
-            let mut data = vec![0, 0, row, 0, cols - 1];
-            for col in 0..cols {
-                let zone = if pid == 0x0226 {
-                    match row {
-                        0..=5 => 0,
-                        6 | 7 => 1,
-                        _ => 2,
-                    }
-                } else {
-                    col * 3 / cols
-                };
-                data.extend_from_slice(&colors[zone as usize].to_le_bytes()[..3]);
+        // The Blade acknowledges extended effects without lighting the keys.
+        // Use the standard 6 x 16 keyboard matrix and a single custom commit.
+        if pid == 0x029f {
+            for row in 0..6 {
+                let mut data = [0; 52];
+                data[..4].copy_from_slice(&[0xff, row, 0, 15]);
+                for col in 0..16 {
+                    data[4 + 3 * col..7 + 3 * col]
+                        .copy_from_slice(&colors[col * 3 / 16].to_le_bytes()[..3]);
+                }
+                result.push(packet(tx, 3, 11, &data));
+            }
+            result.push(packet(tx, 3, 10, &[5, 0]));
+            return result;
+        }
+        for row in 0..9 {
+            let zone = match row {
+                0..=5 => 0,
+                6 | 7 => 1,
+                _ => 2,
+            };
+            let mut data = vec![0, 0, row, 0, 21];
+            for _ in 0..22 {
+                data.extend_from_slice(&colors[zone].to_le_bytes()[..3]);
             }
             result.push(packet(tx, 15, 3, &data));
         }
@@ -277,15 +290,19 @@ fn frame_layout() {
             assert_eq!(frames[0][9..14], [0, 14, 17, 34, 51]);
             assert_eq!(frames[0][53..56], [119, 136, 153]);
             assert_eq!(frames[1][7..11], [3, 10, 5, 0]);
+        } else if pid == 0x029f {
+            for (row, p) in frames[..6].iter().enumerate() {
+                assert_eq!(p[6..13], [52, 3, 11, 255, row as u8, 0, 15]);
+                assert_eq!(p[13..31], [17, 34, 51].repeat(6));
+                assert_eq!(p[31..46], [68, 85, 102].repeat(5));
+                assert_eq!(p[46..61], [119, 136, 153].repeat(5));
+            }
+            assert_eq!(frames[6][6..11], [2, 3, 10, 5, 0]);
         } else {
             assert_eq!(frames[count - 1][7..12], [15, 2, 0, 0, 8]);
             assert_eq!(frames[0][14..17], [17, 34, 51]);
-            if pid == 0x0226 {
-                assert_eq!(frames[8][14], 119);
-                assert_eq!(frames[6][14], 68)
-            } else {
-                assert_eq!(frames[0][59], 119);
-            }
+            assert_eq!(frames[8][14], 119);
+            assert_eq!(frames[6][14], 68);
         }
     }
 }
@@ -321,8 +338,8 @@ fn live_backlight() {
 }
 
 #[test]
-fn blade_solid_color_uses_volatile_effect() {
-    let frames = reports(0x029f, [0x563412; 3]);
+fn huntsman_solid_color_uses_volatile_effect() {
+    let frames = reports(0x0226, [0x563412; 3]);
     assert_eq!(frames.len(), 1);
     let mut p = frames[0];
     assert_eq!(p[6..18], [9, 15, 2, 0, 5, 1, 0, 0, 1, 0x12, 0x34, 0x56]);
@@ -338,7 +355,11 @@ fn blade_solid_color_uses_volatile_effect() {
 }
 #[test]
 fn solid_rgb_repeated_in_every_strip_and_key() {
-    for (pid, rows, offset, count) in [(0x0226, 9, 14, 22), (0x0c00, 1, 11, 15)] {
+    for (pid, rows, offset, count) in [
+        (0x029f, 6, 13, 16),
+        (0x0226, 9, 14, 22),
+        (0x0c00, 1, 11, 15),
+    ] {
         for p in frames(pid, [0x563412; 3]).iter().take(rows) {
             assert_eq!(
                 p[offset..offset + count * 3],
@@ -350,8 +371,8 @@ fn solid_rgb_repeated_in_every_strip_and_key() {
 
 #[test]
 fn rejects_unrelated_reply() {
-    let p = native_static(0x029f, 255);
-    let mut reply = packet(0x1f, 0x0f, 3, &[0; 3]);
+    let p = native_static(0x0226, 255);
+    let mut reply = packet(0xff, 0x0f, 3, &[0; 3]);
     reply[1] = 2;
     assert!(lighting_reply(&p, &reply).is_none());
     assert_eq!(rgb_label([255; 3]), "#FF0000");
@@ -360,7 +381,7 @@ fn rejects_unrelated_reply() {
 #[test]
 fn primary_colors_use_native_rgb_order() {
     for c in [0xff, 0xff00, 0xff0000, 0x123456] {
-        for pid in [0x0226, 0x029f, 0x0c00] {
+        for pid in [0x0226, 0x0c00] {
             let commands = reports(pid, [c; 3]);
             assert_eq!(commands.len(), 1);
             let p = commands[0];
@@ -373,5 +394,31 @@ fn primary_colors_use_native_rgb_order() {
                 assert_eq!(&p[6..15], &[9, 15, 2, 0, 5, 1, 0, 0, 1])
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "read-only Blade keyboard state"]
+fn blade_state() {
+    let d = open(0x029f).unwrap();
+    for (class, cmd, args) in [
+        (0, 0x84, &[0u8, 0][..]),
+        (3, 0x80, &[1, 5, 0]),
+        (3, 0x83, &[1, 5, 0]),
+        (15, 0x84, &[0, 5, 0]),
+        (15, 0x84, &[1, 5, 0]),
+    ] {
+        d.send_feature_report(&packet(0x1f, class, cmd, args))
+            .unwrap();
+        sleep(Duration::from_millis(40));
+        let mut r = [0; 91];
+        assert_eq!(d.get_feature_report(&mut r).unwrap(), 91);
+        assert_eq!(r[89], crc(&r));
+        assert_eq!(r[7..9], [class, cmd]);
+        println!(
+            "{class:x}:{cmd:x} status {} values {:02x?}",
+            r[1],
+            &r[9..9 + args.len()]
+        );
     }
 }

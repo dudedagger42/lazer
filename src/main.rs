@@ -156,7 +156,7 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             return select(w, index as usize);
         }
         34 => return select(w, 4),
-        37 if target().pid == 0 && solid() => {
+        37 if matches!(target().pid, 0 | 0x029f) && solid() => {
             set_mode(w, false);
             set(w, 5, "100");
             set(w, 6, "#FF0000");
@@ -375,7 +375,7 @@ fn tab(w: HWND, light: bool) {
             32, 33, 35, 36, 37,
         ] {
             let visible = match id {
-                37 => light && target().pid == 0 && solid(),
+                37 => light && matches!(target().pid, 0 | 0x029f) && solid(),
                 35 | 36 => light && matches!(target().pid, 0 | 0x029f),
                 28 | 29 | 31 => light && !solid(),
                 _ => matches!(id, 5 | 6 | 20..=25 | 30 | 32 | 33) == light,
@@ -478,7 +478,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.2");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.3");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, target().name);

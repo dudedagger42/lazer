@@ -2,18 +2,18 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.5.2 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
+**0.5.3 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
 
 | Device | USB product ID | Groups 1 / 2 / 3 | Status |
 |---|---|---|---|
 | Basilisk V3 Pro HyperSpeed | 00ab | Wheel / logo / underglow | DPI and lighting tested on a physical mouse |
-| Huntsman Elite | 0226 | Keys / edge / wrist rest | Firmware read verified, lighting experimental |
-| Firefly | 0c00 | Three consecutive five-LED sections | Firmware read verified, lighting experimental |
+| Huntsman Elite | 0226 | Keys / edge / wrist rest | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
+| Firefly | 0c00 | Three consecutive five-LED sections | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
 | Blade | 029f | Left / center / right keyboard columns | Firmware read verified, lighting experimental |
 
 **All supported** and **Blade** start in **One color** mode. One color sends the same RGB values to every zone. Choose **Zones** for three independent colors. Older multi-color profiles reopen in Zones. Saving in One color replaces the profile's other two colors, so use a new name to keep both versions.
 
-Solid colors request the native static effect on the Blade, Huntsman and Firefly. An explicit rejection triggers one attempt using a custom frame. The Basilisk uses its custom frame. In All supported > One color, Test red changes the draft to Exact at 100% and immediately applies #FF0000 without saving.
+The Blade 16 (RZ09-0483, PID 029f) uses six standard keyboard rows and one activation command. Its firmware acknowledged the earlier extended static red command without visible lighting. Solid colors request the native static effect on the Huntsman and Firefly. An explicit rejection triggers one attempt using a custom frame. The Basilisk uses its custom frame. Select Blade to test the laptop alone. In Blade or All supported > One color, Test red changes the draft to Exact at 100% and immediately applies #FF0000 without saving.
 
 The status line identifies the color and device responses. Accepted means a successful matching command response. Frame accepted indicates the fallback. Unconfirmed means at least one expected response was missing. Rejected indicates a firmware refusal and failed indicates a communication or identification error. No response verifies the visible color or duration of the effect.
 
@@ -68,3 +68,5 @@ Run `cargo test live_probe -- --ignored --nocapture` with the Huntsman, Firefly 
 - [Keyboard static effect format](https://github.com/hex-dump/perihub/blob/main/docs/protocols/razer-keyboards.md)
 
 - [Lighting effect IDs](https://hyperb1iss.github.io/uchroma/reference/razer-protocol-reference.html)
+
+- [Blade 16 standard keyboard frame documentation](https://github.com/TimandXiyu/razerblade-cli/blob/main/README.md) describes a different model year. Treat support on the 2023 model as experimental.
