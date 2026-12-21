@@ -36,14 +36,13 @@ const SWATCH: std::ops::RangeInclusive<i32> = 152..=157;
 const MACROS: i32 = 158;
 const EXPORT: i32 = 159;
 const IMPORT: i32 = 160;
-const UPDATES: i32 = 161;
+pub const UPDATES: i32 = 161;
 pub const MACROS_TAB: i32 = 162;
 pub const CLOSE_NOTICE: i32 = 163;
 /// Accent presets; the first is the default.
 const ACCENTS: [&str; 6] = [
     "#65EB97", "#44D62C", "#00E5FF", "#367BFF", "#B564FF", "#FFB32E",
 ];
-const RELEASES: &str = "https://github.com/dudedagger42/lazer/releases";
 /// Shown on the Devices page until closed. Change the id to show a new one.
 const NOTICE: (&str, &str) = (
     "2026-12-pictures",
@@ -299,21 +298,7 @@ pub fn command(w: HWND, id: i32, notify: u32) -> Option<Result<(), String>> {
         EXPORT => export(w),
         IMPORT => import(w),
         UPDATES => {
-            unsafe {
-                windows_sys::Win32::UI::Shell::ShellExecuteW(
-                    w,
-                    wide("open").as_ptr(),
-                    wide(RELEASES).as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    SW_SHOWNORMAL,
-                );
-            }
-            set(
-                w,
-                10,
-                "Opened the releases page. Lazer itself never goes online.",
-            );
+            set(w, 10, crate::updater::click(w));
             Ok(())
         }
         _ => return None,
@@ -570,7 +555,10 @@ pub fn paint(dc: HDC) {
             512,
             370,
             "Updates",
-            ["", "Lazer never goes online by itself."],
+            [
+                "Checks GitHub and installs only on click.",
+                "Lazer never goes online by itself.",
+            ],
         ),
     ] {
         card(dc, x, y, 452, 205);
