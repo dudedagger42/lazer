@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod art;
 mod canvas;
+mod device_art;
 mod display;
 mod editor;
 mod effect_icons;

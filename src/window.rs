@@ -51,17 +51,6 @@ thread_local! {
 pub fn extra() -> (i32, i32) {
     EXTRA.get()
 }
-/// Draws `f` at logical (x, y) enlarged by `num / den`, so artwork can grow
-/// with its card while text keeps its size.
-pub fn zoomed(dc: HDC, x: i32, y: i32, num: i32, den: i32, f: impl FnOnce()) {
-    unsafe {
-        let saved = SaveDC(dc);
-        offset(dc, x, y);
-        ScaleViewportExtEx(dc, num, den, num, den, null_mut());
-        f();
-        RestoreDC(dc, saved);
-    }
-}
 pub fn offset(dc: HDC, x: i32, y: i32) {
     let l = LAYOUT.get();
     unsafe {

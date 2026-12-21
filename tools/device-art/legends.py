@@ -51,11 +51,17 @@ def build(name, img, keys, plate, ring_ids=(), ring_boxes=()):
     # Media buttons light a "C" arc; the volume dial a full ring. Drawn at 4x for smooth edges.
     if ring_boxes:
         S=4; big=Image.new("L",(ring.width*S,ring.height*S),0); d=ImageDraw.Draw(big)
-        for cx in (961,1011,1061):
-            r=15.5; d.arc([(cx-r)*S,(50-r)*S,(cx+r)*S,(50+r)*S],105,295,fill=255,width=int(2.6*S))
+        for cx in (962,1012,1062):
+            # Each media button has a full, even light ring (the photo's crescent is only the camera angle).
+            cy=51; r=17.5
+            d.ellipse([(cx-r)*S,(cy-r)*S,(cx+r)*S,(cy+r)*S],outline=255,width=int(3*S))
         r=25; d.ellipse([(1134-r)*S,(45-r)*S,(1134+r)*S,(45+r)*S],outline=255,width=int(4.5*S))
         ring=big.resize(ring.size,Image.LANCZOS)
     base=rgb.copy(); base=unlit(base,region)
+    if name=="huntsman":
+        for cx in (962,1012,1062):
+            cv2.circle(base,(cx,51),19,(29,29,30),-1,cv2.LINE_AA)
+            cv2.circle(base,(cx,51),19,(48,48,50),1,cv2.LINE_AA)
     out=np.dstack([base,im[...,3]])
     Image.fromarray(out).save(f"dev/{name}-base.png")
     lg=legend_layer(ring.size,[k for k in keys if k[0] not in ring_ids],1.0)

@@ -8,7 +8,7 @@ def rr(x0,y0,x1,y1,r):
     for cx in (x0+r,x1-r):
         for cy in (y0+r,y1-r): cv2.circle(a,(cx,cy),r,255,-1,cv2.LINE_AA)
 rr(1,1,1150,361,10); rr(3,367,1147,h-2,14)
-BASE=(1125,54,30); TOP=(1134,45,25.5)
+BASE=(1134,45,29); TOP=(1134,45,25.5)
 cv2.circle(a,(BASE[0]*S,BASE[1]*S),BASE[2]*S,255,-1,cv2.LINE_AA)
 cv2.circle(a,(int(TOP[0]*S),int(TOP[1]*S)),int(TOP[2]*S),255,-1,cv2.LINE_AA)
 a=cv2.resize(a,(wd,h),interpolation=cv2.INTER_AREA)

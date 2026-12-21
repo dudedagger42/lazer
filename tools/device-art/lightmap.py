@@ -38,6 +38,7 @@ def save(name, base_rgba, light, light_zone, glow, glow_zone, meta):
     Image.fromarray(lm,"RGBA").save(f"out/{name}-light.png")
     json.dump(meta,open(f"out/{name}.json","w"))
 def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None):
+    global_name=name
     b=load(base); H,W=b.shape[:2]
     lg=padded(np.array(Image.open(legend)))
     zone=np.full((H+2*PAD,W+2*PAD),255,np.uint8)
@@ -47,8 +48,13 @@ def keyboard(name, base, legend, keys, first, inset, between, outline_leds=None)
     halo_keys=np.zeros_like(zone)
     for i,x0,y0,x1,y1,label in keys:
         if label or i<135: 
-            if not (name=="huntsman" and 3<=i<25 and (i-3)>=17): halo_keys[y0+PAD+inset:y1+PAD-inset,x0+PAD+inset:x1+PAD-inset]=1
-    keys_area=halo_keys.astype(np.float32)
+            if not (name=="huntsman" and 3<=i<25 and (i-3)>=17):
+                r=6 if name=="huntsman" else 5   # keycaps have rounded corners
+                X0,Y0,X1,Y1=x0+PAD+inset,y0+PAD+inset,x1+PAD-inset-1,y1+PAD-inset-1
+                cv2.rectangle(halo_keys,(X0+r,Y0),(X1-r,Y1),1,-1); cv2.rectangle(halo_keys,(X0,Y0+r),(X1,Y1-r),1,-1)
+                for cx in (X0+r,X1-r):
+                    for cy in (Y0+r,Y1-r): cv2.circle(halo_keys,(cx,cy),r,1,-1)
+    keys_area=cv2.GaussianBlur(halo_keys.astype(np.float32),(0,0),0.8)   # smooth rounded corners
     light_zone=np.where(lg>0,nearest(zone),255)
     near=nearest(zone)
     edge=np.clip(blur(keys_area,5)-keys_area,0,1)*between
