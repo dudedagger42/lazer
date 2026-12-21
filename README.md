@@ -2,14 +2,14 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.5.3 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
+**0.5.4 preview** adds a clickable device list, separate profiles and one-shot shared static lighting. Select a device in My Devices or choose **All supported**. Mouse DPI switches back to the Basilisk. Apply DPI changes both axes immediately and checks the result with a second read.
 
 | Device | USB product ID | Groups 1 / 2 / 3 | Status |
 |---|---|---|---|
 | Basilisk V3 Pro HyperSpeed | 00ab | Wheel / logo / underglow | DPI and lighting tested on a physical mouse |
 | Huntsman Elite | 0226 | Keys / edge / wrist rest | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
 | Firefly | 0c00 | Three consecutive five-LED sections | Solid red confirmed with Chroma SDK services paused, zone layout experimental |
-| Blade | 029f | Left / center / right keyboard columns | Firmware read verified, lighting experimental |
+| Blade | 029f | Left / center / right keyboard columns | Solid red confirmed, idle fade workaround under test |
 
 **All supported** and **Blade** start in **One color** mode. One color sends the same RGB values to every zone. Choose **Zones** for three independent colors. Older multi-color profiles reopen in Zones. Saving in One color replaces the profile's other two colors, so use a new name to keep both versions.
 
@@ -20,6 +20,14 @@ The status line identifies the color and device responses. Accepted means a succ
 Shared lighting does not edit individual profiles. If more than one unit of a model is present, disconnect duplicates before applying.
 
 A hardware test is still needed for the additional lighting layouts. Public references disagree on the Huntsman row count. This preview uses six key rows, two edge rows and one wrist-rest row as a working assumption. The Blade layout assumes 16 columns. The device illustrations are schematic.
+
+### Blade idle fade
+
+Applying non-black lighting to the Blade directly or through All supported starts **Keep Blade lit**. Leave Lazer open or minimized. While unlocked with the display on, Lazer reads keyboard brightness every three seconds to prevent firmware idle fade. This uses a cached HID handle, with no repeated color changes, disk logging, power policy edits or driver-mode changes. Keeping LEDs lit can increase battery use.
+
+The toggle appears under Blade and All supported. Turning it off prevents automatic activation for this session. Applying black stops the timer. Closing Lazer stops it too. A failed read turns it off and reports the error. Click the toggle to retry.
+
+Run `tests/dashboard.ps1 -BladeIdle` with the Blade connected to check the timer beyond one minute and simulate lock/unlock. Also check the visible keys using the [manual checklist](FIRST_TEST.md).
 
 ### Lighting
 
@@ -70,3 +78,5 @@ Run `cargo test live_probe -- --ignored --nocapture` with the Huntsman, Firefly 
 - [Lighting effect IDs](https://hyperb1iss.github.io/uchroma/reference/razer-protocol-reference.html)
 
 - [Blade 16 standard keyboard frame documentation](https://github.com/TimandXiyu/razerblade-cli/blob/main/README.md) describes a different model year. Treat support on the 2023 model as experimental.
+
+- [Blade 16 2023 idle fade and brightness-read workaround](https://github.com/sqmagellan/razer-ctl)

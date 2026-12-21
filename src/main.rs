@@ -2,6 +2,7 @@
 mod art;
 mod basilisk;
 mod devices;
+mod keep_lit;
 mod peripheral;
 mod profiles;
 use peripheral::{TARGETS, Target};
@@ -156,6 +157,10 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
             return select(w, index as usize);
         }
         34 => return select(w, 4),
+        38 => {
+            keep_lit::toggle(w);
+            return Ok(());
+        }
         37 if matches!(target().pid, 0 | 0x029f) && solid() => {
             set_mode(w, false);
             set(w, 5, "100");
@@ -193,8 +198,11 @@ fn command(w: HWND, id: i32) -> Result<(), String> {
         }
         30 => {
             let colors = zone_colors(w)?;
-            let message = peripheral::apply(target(), colors)?;
-            set(w, 10, &message);
+            let result = peripheral::apply(target(), colors)?;
+            set(w, 10, &result.message);
+            if result.blade {
+                keep_lit::applied(w, colors != [0; 3]);
+            }
             return Ok(());
         }
         32 | 33 => {
@@ -372,11 +380,11 @@ fn tab(w: HWND, light: bool) {
         );
         for id in [
             4, 5, 6, 11, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-            32, 33, 35, 36, 37,
+            32, 33, 35, 36, 37, 38,
         ] {
             let visible = match id {
                 37 => light && matches!(target().pid, 0 | 0x029f) && solid(),
-                35 | 36 => light && matches!(target().pid, 0 | 0x029f),
+                35 | 36 | 38 => light && matches!(target().pid, 0 | 0x029f),
                 28 | 29 | 31 => light && !solid(),
                 _ => matches!(id, 5 | 6 | 20..=25 | 30 | 32 | 33) == light,
             };
@@ -478,7 +486,7 @@ fn paint(w: HWND) {
         block(dc, 0, 0, 1000, 54, GREEN);
         block(dc, 0, 54, 252, 544, SIDEBAR);
         label(dc, 24, 10, 26, BG, "L A Z E R");
-        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.3");
+        label(dc, 836, 18, 13, BG, "LOCAL   /   V0.5.4");
         label(dc, 20, 83, 14, GREEN, "MY DEVICES");
         label(dc, 20, 367, 14, GREEN, "SAVED PROFILES");
         label(dc, 282, 75, 25, WHITE, target().name);
@@ -640,7 +648,9 @@ fn draw_control(w: HWND, item: &DRAWITEMSTRUCT) {
     }
     let text = field(w, id as i32);
     let nav = matches!(id, 13 | 14);
-    let chosen = if matches!(id, 35 | 36) {
+    let chosen = if id == 38 {
+        keep_lit::enabled()
+    } else if matches!(id, 35 | 36) {
         (id == 35) == solid()
     } else if id == 34 {
         CURRENT.get() == 4
@@ -709,11 +719,22 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
     unsafe {
         match msg {
             WM_PAINT => paint(w),
+            WM_TIMER if a == keep_lit::TIMER => keep_lit::tick(w),
+            WM_WTSSESSION_CHANGE => keep_lit::session(w, a as u32),
+            WM_POWERBROADCAST if a == PBT_POWERSETTINGCHANGE as usize && b != 0 => {
+                keep_lit::display(w, b);
+                return 1;
+            }
+            WM_POWERBROADCAST if a == PBT_APMSUSPEND as usize => {
+                keep_lit::suspend(w, true);
+                return 1;
+            }
             WM_DEVICECHANGE if a == DBT_DEVNODES_CHANGED as usize => {
                 schedule_scan(w);
                 return 1;
             }
             WM_POWERBROADCAST if a == PBT_APMRESUMEAUTOMATIC as usize => {
+                keep_lit::suspend(w, false);
                 schedule_scan(w);
                 return 1;
             }
@@ -752,7 +773,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                     }
                 }
                 if ((matches!(id, 1 | 2) && a >> 16 == 1)
-                    || (matches!(id, 7..=9 | 11..=37) && a >> 16 == 0))
+                    || (matches!(id, 7..=9 | 11..=38) && a >> 16 == 0))
                     && let Err(e) = command(w, id)
                 {
                     set(w, 10, &e);
@@ -776,7 +797,10 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: usize, b: isize) -> isize {
                 SetDCBrushColor(dc, c);
                 return GetStockObject(DC_BRUSH) as isize;
             }
-            WM_DESTROY => PostQuitMessage(0),
+            WM_DESTROY => {
+                keep_lit::close(w);
+                PostQuitMessage(0)
+            }
             _ => return DefWindowProcW(w, msg, a, b),
         }
         0
@@ -836,6 +860,7 @@ fn main() {
         );
         for (id, x, y, width, height, text) in [
             (13, 252, 0, 168, 54, "MOUSE DPI"),
+            (38, 574, 81, 198, 40, "Keep Blade lit: Off"),
             (34, 786, 81, 186, 40, "All supported"),
             (35, 524, 214, 130, 36, "One color"),
             (36, 668, 214, 130, 36, "Zones"),
@@ -929,6 +954,7 @@ fn main() {
                 );
             }
         }
+        keep_lit::init(w);
         set_mode(w, true);
         tab(w, false);
         for result in [refresh(w), reload(w)] {

@@ -1,4 +1,4 @@
-# First test: 0.5.3 preview (Windows)
+# First test: 0.5.4 preview (Windows)
 
 DPI read and apply were exercised by the user on the previous release. This checklist covers the updated interface and confirms that apply still verifies its result.
 
@@ -22,8 +22,10 @@ DPI read and apply were exercised by the user on the previous release. This chec
 
 ## Blade-only verification
 
-Select Blade in My Devices, choose One color, and click Test red. The status line should name only the Blade. Note the status, whether all key rows illuminate, and whether the red persists for 30 seconds without typing. The test changes the draft without saving it. No profiles or power settings are written.
+Select Blade in My Devices, choose One color, and click Test red. The status line should name only the Blade. Note the status, whether all key rows illuminate, and whether the red persists for 90 seconds without typing. The test changes the draft without saving it. No profiles or power settings are written.
 
 ## One color and Blade timeout
 
-Select All supported, One color and click Test red. This changes the current draft and sends pure red immediately. Record the full status line and the visible color of each device. Check each device and note the Blade status. Wait 30 seconds without typing. If the laptop lighting turns off, check whether pressing a key wakes it. Repeat with #00FF00 and #0000FF to distinguish swapped channels from brightness differences.
+Select All supported, One color and click Test red. This changes the current draft and sends pure red immediately. Record the full status line and the visible color of each device. Check each device and note the Blade status. Wait 90 seconds without typing. If the laptop lighting turns off, check whether pressing a key wakes it. Repeat with #00FF00 and #0000FF to distinguish swapped channels from brightness differences.
+
+Check that Keep Blade lit shows On after applying red. Minimize Lazer and leave the display on and the session unlocked for at least 90 seconds. Confirm that the keys remain red and Fn controls work. Toggle it off to allow normal idle fade.

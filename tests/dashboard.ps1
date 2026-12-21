@@ -1,5 +1,5 @@
 # Run after building the Windows release. The test isolates all profile data.
-param([string]$Exe = "$PSScriptRoot\..\target\release\lazer.exe")
+param([string]$Exe = "$PSScriptRoot\..\target\release\lazer.exe", [switch]$BladeIdle)
 $ErrorActionPreference = 'Stop'
 if (-not ('LazerProbe' -as [type])) {
 Add-Type -TypeDefinition @"
@@ -52,6 +52,30 @@ try {
     $models = @(Read-LazerModels)
     if (!$models.Count) { throw 'Empty dashboard' }
     $models
+    if ($BladeIdle) {
+        Send-LazerEvent 0x111 34
+        Send-LazerEvent 0x111 38
+        function Get-KeepCaption {
+            $b = New-Object Text.StringBuilder 128
+            $null=[LazerProbe]::SendMessage([LazerProbe]::GetDlgItem($window,38),13,[IntPtr]128,$b)
+            $b.ToString()
+        }
+        Start-Sleep -Seconds 4
+        Get-KeepCaption
+        if ((Get-KeepCaption) -ne "Keep Blade lit: On") {throw "Brightness timer did not start"}
+        $before=Read-LazerWrites
+        $cpu=$app.TotalProcessorTime
+        Start-Sleep -Seconds 62
+        Get-KeepCaption
+        "CPU milliseconds: $(($app.TotalProcessorTime-$cpu).TotalMilliseconds)   write bytes: $((Read-LazerWrites)-$before)"
+        if ((Get-KeepCaption) -ne "Keep Blade lit: On") {throw "Brightness timer stopped"}
+        Send-LazerEvent 0x2B1 7
+        if ((Get-KeepCaption) -ne "Keep Blade lit: Paused") { throw "Lock did not pause timer" }
+        Send-LazerEvent 0x2B1 8
+        if ((Get-KeepCaption) -ne "Keep Blade lit: On") { throw "Unlock did not resume timer" }
+        Send-LazerEvent 0x111 38
+        Send-LazerEvent 0x111 13
+    }
     $initial = Read-LazerWrites
     Start-Sleep -Seconds 5
     if ((Read-LazerWrites) -ne $initial) { throw 'Idle write detected' }

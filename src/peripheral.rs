@@ -240,17 +240,51 @@ fn rgb_label(colors: [u32; 3]) -> String {
     let [r, g, b, _] = colors[0].to_le_bytes();
     format!("#{r:02X}{g:02X}{b:02X}")
 }
-pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
+pub struct BladeReader(HidDevice);
+impl BladeReader {
+    pub fn connect() -> Result<Self, String> {
+        open(0x029f).map(Self)
+    }
+    pub fn brightness(&self) -> Result<u8, String> {
+        let query = packet(0x1f, 3, 0x83, &[1, 5, 0]);
+        self.0
+            .send_feature_report(&query)
+            .map_err(|e| e.to_string())?;
+        sleep(Duration::from_millis(15));
+        let mut r = [0; 91];
+        if self
+            .0
+            .get_feature_report(&mut r)
+            .map_err(|e| e.to_string())?
+            == 91
+            && lighting_reply(&query, &r) == Some(Ok(()))
+            && r[9..11] == [1, 5]
+        {
+            return Ok(r[11]);
+        }
+        Err("No valid backlight reading".into())
+    }
+}
+
+pub struct Applied {
+    pub message: String,
+    pub blade: bool,
+}
+pub fn apply(t: Target, colors: [u32; 3]) -> Result<Applied, String> {
     let label = rgb_label(colors);
     if t.pid != 0 {
         let status = send(t.pid, colors).map_err(|e| format!("{}: {e}", t.name))?;
-        return Ok(format!(
-            "{}   {label}   /   {status}. Check visible lighting.",
-            t.name
-        ));
+        return Ok(Applied {
+            blade: t.pid == 0x029f,
+            message: format!(
+                "{}   {label}   /   {status}. Check visible lighting.",
+                t.name
+            ),
+        });
     }
     let devices = crate::devices::scan()?;
     let mut summary = Vec::new();
+    let mut blade = false;
     for device in &TARGETS[..4] {
         let status = if !devices
             .iter()
@@ -259,7 +293,10 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
             "offline"
         } else {
             match send(device.pid, colors) {
-                Ok(status) => status,
+                Ok(status) => {
+                    blade |= device.pid == 0x029f;
+                    status
+                }
                 Err(e) => {
                     #[cfg(test)]
                     println!("{} {e}", device.name);
@@ -273,7 +310,10 @@ pub fn apply(t: Target, colors: [u32; 3]) -> Result<String, String> {
         };
         summary.push(format!("{}: {status}", device.name));
     }
-    Ok(format!("{label}   |   {}", summary.join("  /  ")))
+    Ok(Applied {
+        blade,
+        message: format!("{label}   |   {}", summary.join("  /  ")),
+    })
 }
 
 #[test]
