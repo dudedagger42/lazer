@@ -3,14 +3,41 @@
 use crate::{block, label, rounded};
 use windows_sys::Win32::Graphics::Gdi::*;
 
-const VIEW: Box2 = [180, 136, 620, 460];
+/// The canvas area at 100%: [x, y, width, height]. A maximized window adds
+/// its extra logical space here, so the canvas grows instead of the controls.
+pub fn view() -> Box2 {
+    let (dx, dy) = crate::window::extra();
+    [180, 136, 620 + dx, 460 + dy]
+}
+/// Centre of the canvas area, the origin for zoom and pan.
+pub fn center() -> (i32, i32) {
+    let [x, y, w, h] = view();
+    (x + w / 2, y + h / 2)
+}
+/// Fit scale in thousandths: how much larger the devices draw at 100% zoom
+/// because the canvas area is larger than the 620 x 460 design size.
+pub fn scale() -> i32 {
+    let [_, _, w, h] = view();
+    (w * 1000 / 620).min(h * 1000 / 460).max(1000)
+}
+/// True when a logical point is inside the canvas area.
+pub fn contains(x: i32, y: i32) -> bool {
+    let [l, t, w, h] = view();
+    (l..l + w).contains(&x) && (t..t + h).contains(&y)
+}
+fn inner() -> Box2 {
+    let [x, y, w, h] = view();
+    [x, y, x + w - 1, y + h - 1]
+}
 type Box2 = [i32; 4];
 type Pan = (i32, i32);
 
 fn screen([x, y, w, h]: Box2, z: i32, pan: Pan) -> Box2 {
-    let (cx, cy) = (490 + pan.0, 366 + pan.1);
-    let sx = |u| cx + (u - 310) * z / 100;
-    let sy = |v| cy + (v - 230) * z / 100;
+    let (cx, cy) = center();
+    let (cx, cy) = (cx + pan.0, cy + pan.1);
+    let k = scale();
+    let sx = |u| cx + (u - 310) * z * k / 100_000;
+    let sy = |v| cy + (v - 230) * z * k / 100_000;
     [sx(x), sy(y), sx(x + w) - sx(x), sy(y + h) - sy(y)]
 }
 fn shapes(mut part: impl FnMut(Box2, i32, u32), mut led: impl FnMut(usize, Box2, &str)) {
@@ -203,11 +230,12 @@ fn intersects([x, y, w, h]: Box2, [l, t, r, b]: Box2) -> bool {
     x <= r && x + w > l && y <= b && y + h > t
 }
 pub fn hit((x, y, u, v): (i32, i32, i32, i32), zoom: i32, pan: Pan) -> Vec<usize> {
+    let [l, t, r, b] = inner();
     let area = [
-        x.min(u).max(180),
-        y.min(v).max(136),
-        x.max(u).min(799),
-        y.max(v).min(595),
+        x.min(u).max(l),
+        y.min(v).max(t),
+        x.max(u).min(r),
+        y.max(v).min(b),
     ];
     let mut ids = Vec::new();
     if area[0] <= area[2] && area[1] <= area[3] {
@@ -248,9 +276,10 @@ pub fn paint(dc: HDC, colors: &[u32], selected: &[bool], zoom: i32, pan: Pan) {
         return;
     }
     unsafe {
-        IntersectClipRect(dc, 180, 136, 800, 596);
+        let [x, y, w, h] = view();
+        IntersectClipRect(dc, x, y, x + w, y + h);
     }
-    let [x, y, w, h] = VIEW;
+    let [x, y, w, h] = view();
     block(dc, x, y, w, h, 0x373737);
     let draw = |[x, y, w, h]: Box2, r: i32, c| {
         if r > 0 {
@@ -263,7 +292,7 @@ pub fn paint(dc: HDC, colors: &[u32], selected: &[bool], zoom: i32, pan: Pan) {
         |b, r, c| draw(screen(b, zoom, pan), r * zoom / 100, c),
         |id, b, text| {
             let rect = screen(b, zoom, pan);
-            if !intersects(rect, [180, 136, 799, 595]) {
+            if !intersects(rect, inner()) {
                 return;
             }
             let [x, y, w, h] = rect;

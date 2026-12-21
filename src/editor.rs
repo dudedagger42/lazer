@@ -195,7 +195,7 @@ impl Editor {
     pub fn zoom_at(&mut self, to: i32, x: i32, y: i32) {
         let to = to.clamp(100, 400);
         let axis = |cursor: i32, offset: i32, half: i32| {
-            let limit = (to - 100) * half / 100;
+            let limit = (to - 100) * half * crate::canvas::scale() / 100_000;
             (cursor - ((cursor - offset) * to) / self.zoom).clamp(-limit, limit)
         };
         self.pan = (axis(x, self.pan.0, 310), axis(y, self.pan.1, 230));

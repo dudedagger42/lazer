@@ -9,6 +9,7 @@ const INITIAL: Colors = [[0x62ed66; 3]; 4];
 thread_local! {
     static HOME:Cell<bool>=const{Cell::new(false)};
     static ADV:Cell<bool>=const{Cell::new(false)};
+    static LAST_ADV:Cell<bool>=const{Cell::new(false)};
     static ONLINE:Cell<[bool;4]>=const{Cell::new([false;4])};
     static COLORS:Cell<Colors>=const{Cell::new(INITIAL)};
     static SYNCING:Cell<bool>=const{Cell::new(false)};
@@ -17,6 +18,10 @@ thread_local! {
 }
 pub fn advanced() -> bool {
     ADV.get()
+}
+/// Whether Lighting was last left in Advanced, so the Lighting tab reopens there.
+pub fn last_advanced() -> bool {
+    LAST_ADV.get()
 }
 pub fn home() -> bool {
     HOME.get()
@@ -104,6 +109,9 @@ pub fn controls() -> Vec<Control> {
 pub fn switch(w: HWND, devices: bool, advanced: bool, base: bool) {
     HOME.set(devices);
     ADV.set(advanced);
+    if advanced || base {
+        LAST_ADV.set(advanced);
+    }
     if !advanced {
         stop(w);
         unsafe {
@@ -314,20 +322,25 @@ fn quick(w: HWND) -> Result<(), String> {
     Ok(())
 }
 pub fn wheel(w: HWND, pt: POINT, delta: i32) {
-    if !(180..800).contains(&pt.x) || !(136..596).contains(&pt.y) {
+    if !canvas::contains(pt.x, pt.y) {
         return;
     }
     thread_local! {static REM:Cell<i32>=const{Cell::new(0)};}
     let total = REM.get() + delta;
     REM.set(total % 120);
     if total.abs() >= 120 {
-        ED.with_borrow_mut(|e| e.zoom_at(e.zoom + 25 * (total / 120), pt.x - 490, pt.y - 366));
+        ED.with_borrow_mut(|e| {
+            let (cx, cy) = canvas::center();
+            e.zoom_at(e.zoom + 25 * (total / 120), pt.x - cx, pt.y - cy)
+        });
         redraw(w);
     }
 }
 pub fn pointer(w: HWND, msg: u32, b: isize) {
     let pt = (b as i16 as i32, (b >> 16) as i16 as i32);
     let (x, y) = pt;
+    // The right panel shifts right by the extra width of a maximized window.
+    let rx = x - window::extra().0;
     let down = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN);
     let up = matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP);
     if msg == WM_CAPTURECHANGED {
@@ -336,7 +349,7 @@ pub fn pointer(w: HWND, msg: u32, b: isize) {
     }
     if down {
         let active = ED.with_borrow_mut(|e| {
-            e.drag = if (180..800).contains(&x) && (136..596).contains(&y) {
+            e.drag = if canvas::contains(x, y) {
                 if msg == WM_RBUTTONDOWN {
                     Some(Drag::Pan(pt, e.pan))
                 } else {
@@ -350,14 +363,14 @@ pub fn pointer(w: HWND, msg: u32, b: isize) {
                         },
                     ))
                 }
-            } else if (815..985).contains(&x)
+            } else if (815..985).contains(&rx)
                 && (292..318).contains(&y)
                 && e.count() > 0
                 && e.layer().effect != 4
             {
                 e.checkpoint();
                 Some(Drag::Hue)
-            } else if (815..985).contains(&x) && (392..423).contains(&y) && e.layer().effect != 0 {
+            } else if (815..985).contains(&rx) && (392..423).contains(&y) && e.layer().effect != 0 {
                 e.checkpoint();
                 Some(Drag::Speed)
             } else {
@@ -386,15 +399,16 @@ pub fn pointer(w: HWND, msg: u32, b: isize) {
                 }
             }
             Some(Drag::Pan((sx, sy), (px, py))) => {
-                let dx = (e.zoom - 100) * 310 / 100;
-                let dy = (e.zoom - 100) * 230 / 100;
+                let k = canvas::scale();
+                let dx = (e.zoom - 100) * 310 * k / 100_000;
+                let dy = (e.zoom - 100) * 230 * k / 100_000;
                 e.pan = (
                     (*px + x - *sx).clamp(-dx, dx),
                     (*py + y - *sy).clamp(-dy, dy),
                 );
             }
-            Some(Drag::Hue) => e.assign(Some(hue((x - 815).clamp(0, 169) as f32 / 170.))),
-            Some(Drag::Speed) => e.layer_mut().speed = ((x - 815) * 100 / 169).clamp(1, 100) as u32,
+            Some(Drag::Hue) => e.assign(Some(hue((rx - 815).clamp(0, 169) as f32 / 170.))),
+            Some(Drag::Speed) => e.layer_mut().speed = ((rx - 815) * 100 / 169).clamp(1, 100) as u32,
             None => {}
         }
         if up {
@@ -706,8 +720,6 @@ pub fn paint(dc: HDC) {
     } else {
         editor_paint(dc);
     }
-    block(dc, 0, 598, 1000, 1, LINE);
-    icon(dc, 18, 617, 16, MUTED, "\u{e946}");
 }
 pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
     let dc = item.hDC;
@@ -756,17 +768,20 @@ pub fn draw(item: &DRAWITEMSTRUCT) -> bool {
 
 fn editor_paint(dc: HDC) {
     ED.with_borrow(|e| {
-        block(dc, 0, 55, 1000, 541, PANEL);
-        block(dc, 0, 55, 1000, 39, SIDEBAR);
-        block(dc, 180, 94, 620, 42, SIDEBAR);
-        label(dc, 448, 65, 14, GREEN, "LIGHTING STUDIO");
+        let (dx, dy) = window::extra();
+        block(dc, 0, 55, 1000 + dx, 541 + dy, PANEL);
+        block(dc, 0, 55, 1000 + dx, 39, SIDEBAR);
+        block(dc, 180, 94, 620 + dx, 42, SIDEBAR);
+        label(dc, 448 + dx / 2, 65, 14, GREEN, "LIGHTING STUDIO");
         label(dc, 12, 98, 12, MUTED, "DEVICES");
         label(dc, 12, 230, 12, MUTED, "EFFECT LAYERS");
-        label(dc, 12, 454, 12, MUTED, "ADD EFFECT");
-        for y in [225, 449] {
+        label(dc, 12, 454 + dy, 12, MUTED, "ADD EFFECT");
+        for y in [225, 449 + dy] {
             block(dc, 0, y, 180, 1, INPUT);
         }
-        label(dc, 664, 106, 14, WHITE, &format!("{}%", e.zoom));
+        label(dc, 664 + dx, 106, 14, WHITE, &format!("{}%", e.zoom));
+        // Everything in the right panel moves with the right edge.
+        window::offset(dc, dx, 0);
         let layer = e.layer();
         let color = if e.count() > 0 { WHITE } else { MUTED };
         label(dc, 815, 105, 18, GREEN, EFFECTS[layer.effect]);
@@ -829,13 +844,15 @@ fn editor_paint(dc: HDC) {
             );
         }
         label(dc, 815, 513, 12, MUTED, "CONNECTED DEVICES");
+        window::offset(dc, -dx, 0);
         canvas::paint(dc, &e.frame(), &e.selected, e.zoom, e.pan);
         if let Some(Drag::Box(a, b, _)) = e.drag {
+            let [x, y, w, h] = canvas::view();
             let r = RECT {
-                left: a.0.min(b.0).max(180),
-                top: a.1.min(b.1).max(136),
-                right: a.0.max(b.0).min(799),
-                bottom: a.1.max(b.1).min(595),
+                left: a.0.min(b.0).max(x),
+                top: a.1.min(b.1).max(y),
+                right: a.0.max(b.0).min(x + w - 1),
+                bottom: a.1.max(b.1).min(y + h - 1),
             };
             unsafe {
                 DrawFocusRect(dc, &r);

@@ -1,5 +1,5 @@
 use crate::{
-    BG, GREEN, INPUT, MUTED, WHITE, block, card, cpu, display, icon, label,
+    BG, GREEN, INPUT, MUTED, WHITE, block, card, cpu, display, label,
     peripheral::blade::{self, Controller, Snapshot},
     rounded, set, wide,
 };
