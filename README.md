@@ -2,7 +2,7 @@
 
 A small, independent Windows desktop utility for Razer peripherals, written in Rust. Native Win32 controls and GDI keep the app self-contained. No account, background service, telemetry, or web runtime.
 
-**0.9.1 preview** opens on Devices. Pick a card for device settings or use Blade power for cooling, battery and display.
+**0.9.1 preview** opens on Devices. Pick a card for device settings. Cooling, battery and display open from the Blade card's Power button.
 
 ## Lighting studio
 
@@ -18,7 +18,7 @@ A small, independent Windows desktop utility for Razer peripherals, written in R
 Available on the Blade 16 RZ09-0483 with HID product 029f. Opening Power or clicking Refresh reads the two fan tachometers, firmware control modes, charge ceiling, and Windows battery and AC state. These are snapshots. Selecting a preset makes no hardware change.
 
 - **Performance**  Choose Plugged in or On battery to edit that source in the active Windows plan. Balanced sets maximum processor state to 100% with boost disabled. Silent uses 60% with boost disabled. Custom offers 50%, 75%, 100% or 100% with boost enabled. These are Lazer presets for Windows CPU policy. They do not select proprietary firmware profiles or guarantee fan noise. Apply mode persists the settings. Restore prior reverses the last change for that source during the same session.
-- **Display**  Select a supported rate to start a live 15-second preview on the internal panel. Choose Keep for this Windows session or Revert. The optional battery switch requests 60 Hz on battery while Lazer runs and attempts to restore the previous rate on AC or normal exit. Forced termination can prevent restoration. Use Windows Advanced display settings if needed.
+- **Display**  Select a supported rate to start a live 15-second preview on the internal panel. Choose Keep for this Windows session or Revert. **Automatic refresh rate** is on by default: while Lazer runs it sets 60 Hz on battery and the panel's highest listed rate on AC, at launch and on every power change, and reads the mode back to confirm. Exiting leaves the current rate. Turn Automatic off to keep a rate of your choice. Set the environment variable `LAZER_NO_DISPLAY_AUTO` to start with it off (the test scripts do).
 - **Cooling**  Choose Auto to return both fans to firmware control. The optional AC-only boost requests 5000 RPM for five minutes while retaining the current performance profile. It declines to start if either fan already reports at least 5000 RPM, a manual mode is active, or the readings are unstable. Apply fans checks the controller setpoints. Measured speeds can differ from a requested target.
 - **Max fan** uses the Blade firmware override on AC with firmware Custom mode and automatic fans. The Windows Custom CPU preset is independent. Choose Max fan then Apply fans. Auto with Apply fans clears the override. Lazer attempts to release overrides it enabled on unplug, suspend and normal exit. A pre-existing Max setting remains untouched unless explicitly changed.
 - **Battery**  Turn on the optimizer and use the slider or dropdown to select a limit from 50% to 80% in 5% steps, or turn the optimizer off, then click Apply limit. This changes the controller's charge ceiling and may persist across restarts. Off disables the cap. The app checks the setting for up to three seconds and skips unchanged settings.
